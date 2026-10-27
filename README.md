@@ -17,6 +17,9 @@
 - **DeepSeek & Claude-Style Reasoning**: Collapsible thought process and real-time step-by-step action execution traces (`agent:start`, `agent:log`, `agent:result`).
 - **Built-in Files Workspace**: Dual-pane file manager with tree explorer, multi-tab editor, line numbering, dirty/unsaved state tracking, and local file saving (`Ctrl+S` / `Cmd+S`).
 - **Agent Marketplace & Tools**: Expandable registry with category filtering (AI Agents, Developer Tools, Automation, Integrations) and parameter configuration.
+- **Desktop Action Controls**: A floating, always-on-top assistant orb, direct paths for simple time and system-control requests, and a recent-action log for desktop operations.
+- **Guarded Local Tools**: File, shell, HTTP, and Windows controls use confirmation gates for sensitive actions, with secret redaction in tool output.
+- **Voice Features**: Live audio controls and configurable speech output, including a local Kokoro ONNX voice option.
 - **Local User Authentication**: Sign In and Sign Up modal interfaces with remember-me state persistence and secure separation from UI components.
 - **Dual Runtime Support**: Operates both as a native Electron desktop app (with IPC context bridge) and as a standalone Vite web application for frontend development.
 
@@ -44,7 +47,7 @@ Agentic-HARNESS/
 │   ├── src/
 │   │   ├── main/              # main.js, preload.js (contextBridge), ipcHandlers.js
 │   │   ├── agents/            # baseAgent.js, agents.json
-│   │   ├── tools/             # fsTool.js, shellTool.js, httpTool.js
+│   │   ├── tools/             # File, shell, HTTP, desktop, audio, and action-log tools
 │   │   ├── memory/            # memoryStore.js
 │   │   ├── config/            # config.json, .env.example
 │   │   └── renderer/          # Fallback renderer container (index.html)
@@ -68,21 +71,19 @@ Agentic-HARNESS/
 ### 1. Install Dependencies
 
 ```bash
-# Install frontend dependencies
-cd frontend
+# Install all workspace dependencies
 npm install
 
-# Install desktop runtime dependencies
-cd ../agentic-harness
-npm install
+# Install Electron runtime dependencies
+npm --prefix agentic-harness install
+
+# Install authentication service dependencies
+npm --prefix backend install
 ```
 
 ### 2. Configure Environment
 
-```bash
-cd agentic-harness
-cp src/config/.env.example src/config/.env
-```
+The web and desktop apps can run without OAuth credentials. To enable social sign-in, configure the provider values in `backend/.env`; see [Email/Password and Social Sign-In](#emailpassword-and-social-sign-in).
 
 ### 3. Run Development Server
 
