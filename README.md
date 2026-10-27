@@ -18,6 +18,7 @@
 - **Built-in Files Workspace**: Dual-pane file manager with tree explorer, multi-tab editor, line numbering, dirty/unsaved state tracking, and local file saving (`Ctrl+S` / `Cmd+S`).
 - **Agent Marketplace & Tools**: Expandable registry with category filtering (AI Agents, Developer Tools, Automation, Integrations) and parameter configuration.
 - **Desktop Action Controls**: A floating, always-on-top assistant orb, direct paths for simple time and system-control requests, and a recent-action log for desktop operations.
+- **Human-Like Window Control**: Inspect and capture app windows, focus them, click UI elements, enter text, scroll, and carry out multi-step tasks across supported Windows apps.
 - **Guarded Local Tools**: File, shell, HTTP, and Windows controls use confirmation gates for sensitive actions, with secret redaction in tool output.
 - **Voice Features**: Live audio controls and configurable speech output, including a local Kokoro ONNX voice option.
 - **Local User Authentication**: Sign In and Sign Up modal interfaces with remember-me state persistence and secure separation from UI components.
