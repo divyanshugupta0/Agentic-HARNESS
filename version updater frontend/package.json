@@ -1,0 +1,15 @@
+{
+  "name": "agentic-harness-version-updater",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Agentic-HARNESS Desktop Release & Update Orchestrator Dashboard",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^5.4.11"
+  }
+}
