@@ -27,14 +27,20 @@
 }
 
 .btn--primary {
-  background-color: var(--accent-blue);
+  background: linear-gradient(
+    135deg,
+    var(--accent-color, var(--accent-blue)),
+    color-mix(in srgb, var(--accent-color, var(--accent-blue)) 75%, #8b5cf6)
+  );
   color: var(--accent-foreground, #ffffff);
-  border: 1px solid var(--accent-blue);
+  border: 1px solid color-mix(in srgb, var(--accent-color, var(--accent-blue)) 75%, #ffffff 15%);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent-color, var(--accent-blue)) 24%, transparent);
 }
 
 .btn--primary:hover {
-  filter: brightness(0.92);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--accent-blue) 35%, transparent);
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--accent-color, var(--accent-blue)) 34%, transparent);
 }
 
 .btn--secondary {
@@ -716,36 +722,40 @@
 }
 
 .chat-welcome__icon-badge {
-  width: 56px;
-  height: 56px;
-  border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.15), rgba(99, 102, 241, 0.2));
-  border: 1px solid var(--border-default);
+  width: 60px;
+  height: 60px;
+  border-radius: var(--radius-xl);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent-color, #3b82f6) 22%, var(--bg-tertiary)),
+    color-mix(in srgb, #8b5cf6 20%, var(--bg-secondary))
+  );
+  border: 1px solid color-mix(in srgb, var(--accent-color, #3b82f6) 35%, var(--border-default));
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent-cyan);
+  color: var(--accent-color, var(--accent-cyan));
   box-shadow: var(--shadow-glow);
 }
 
 .chat-welcome__title {
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
   color: var(--text-primary);
 }
 
 .chat-welcome__subtitle {
   font-size: 14px;
   color: var(--text-secondary);
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .chat-welcome__grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 12px;
-  max-width: 680px;
+  max-width: 720px;
   width: 100%;
 }
 
@@ -754,9 +764,9 @@
   flex-direction: column;
   align-items: flex-start;
   text-align: left;
-  gap: 6px;
-  padding: 14px 16px;
-  background-color: var(--bg-secondary);
+  gap: 8px;
+  padding: 16px 18px;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   cursor: pointer;
@@ -765,9 +775,9 @@
 
 .chat-welcome__card:hover {
   background-color: var(--bg-tertiary);
-  border-color: var(--accent-indigo);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
+  border-color: var(--accent-color, var(--accent-indigo));
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
 .chat-welcome__card-header {
@@ -840,16 +850,22 @@
 }
 
 .chat-message--assistant .chat-message__bubble {
-  background-color: var(--bg-secondary);
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   border-top-left-radius: var(--radius-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .chat-message--user .chat-message__bubble {
-  background-color: var(--accent-blue);
-  color: #ffffff;
+  background: linear-gradient(
+    135deg,
+    var(--accent-color, var(--accent-blue)),
+    color-mix(in srgb, var(--accent-color, var(--accent-blue)) 76%, #7c3aed)
+  );
+  color: var(--accent-foreground, #ffffff);
   border-top-right-radius: var(--radius-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 /* Thinking & Reasoning Collapse (DeepSeek / Claude style) */
@@ -1231,7 +1247,7 @@
   flex: 1;
   padding: 16px;
   background-color: var(--bg-primary);
-  color: #e2e8f0;
+  color: var(--text-primary);
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
@@ -1325,16 +1341,16 @@
 .plugin-card {
   display: flex;
   flex-direction: column;
-  background-color: var(--bg-secondary);
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  padding: 18px;
+  border-radius: var(--radius-xl);
+  padding: 20px;
   gap: 14px;
-  transition: all var(--transition-fast);
+  transition: transform var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .plugin-card:hover {
-  border-color: var(--border-default);
+  border-color: var(--border-strong, var(--border-default));
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
 }

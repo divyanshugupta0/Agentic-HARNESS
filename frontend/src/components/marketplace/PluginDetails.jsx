@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
-import { Shield, Settings, Info } from 'lucide-react';
+import { Shield, Settings } from 'lucide-react';
 
 export function PluginDetails({ plugin, isOpen, onClose, onSaveConfig }) {
-  if (!plugin) return null;
+  const [config, setConfig] = useState({});
 
-  const [config, setConfig] = useState(() => ({ ...(plugin.config || {}) }));
+  useEffect(() => {
+    setConfig({ ...(plugin?.config || {}) });
+  }, [plugin]);
+
+  if (!plugin) return null;
 
   const handleSave = () => {
     onSaveConfig(plugin.id, config);
@@ -22,8 +26,15 @@ export function PluginDetails({ plugin, isOpen, onClose, onSaveConfig }) {
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <div>
-          <span style={{ fontSize: '11px', color: 'var(--accent-cyan)', textTransform: 'uppercase', fontWeight: 600 }}>
-            {plugin.category} • v{plugin.version}
+          <span
+            style={{
+              fontSize: '11px',
+              color: 'var(--accent-color, var(--accent-cyan))',
+              textTransform: 'uppercase',
+              fontWeight: 600
+            }}
+          >
+            {plugin.category} · v{plugin.version}
           </span>
           <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
             {plugin.description}
@@ -46,7 +57,7 @@ export function PluginDetails({ plugin, isOpen, onClose, onSaveConfig }) {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
-            <Shield size={14} color="var(--accent-emerald)" />
+            <Shield size={14} style={{ color: 'var(--accent-emerald)' }} />
             Security Permissions
           </div>
           <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
@@ -73,9 +84,9 @@ export function PluginDetails({ plugin, isOpen, onClose, onSaveConfig }) {
                   flexDirection: isBool ? 'row' : 'column',
                   justifyContent: isBool ? 'space-between' : 'flex-start',
                   alignItems: isBool ? 'center' : 'stretch',
-                  gap: '4px',
+                  gap: '6px',
                   backgroundColor: 'var(--bg-primary)',
-                  padding: '8px 12px',
+                  padding: '9px 12px',
                   borderRadius: 'var(--radius-sm)',
                   border: '1px solid var(--border-subtle)'
                 }}
@@ -97,7 +108,7 @@ export function PluginDetails({ plugin, isOpen, onClose, onSaveConfig }) {
                       fontSize: '12px',
                       color: 'var(--text-primary)',
                       backgroundColor: 'var(--bg-secondary)',
-                      padding: '4px 8px',
+                      padding: '6px 8px',
                       borderRadius: 'var(--radius-xs)',
                       border: '1px solid var(--border-default)'
                     }}
@@ -127,4 +138,3 @@ export function PluginDetails({ plugin, isOpen, onClose, onSaveConfig }) {
     </Modal>
   );
 }
-

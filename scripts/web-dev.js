@@ -1,0 +1,183 @@
+const fs = require('node:fs');
+const http = require('node:http');
+const { createRequire } = require('node:module');
+const net = require('node:net');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const rootDir = path.resolve(__dirname, '..');
+const frontendDir = path.join(rootDir, 'frontend');
+const backendDir = path.join(rootDir, 'backend');
+const backendRequire = createRequire(path.join(backendDir, 'package.json'));
+const dotenv = backendRequire('dotenv');
+const backendEnvPath = path.join(backendDir, '.env');
+const backendFileEnv = fs.existsSync(backendEnvPath)
+  ? dotenv.parse(fs.readFileSync(backendEnvPath))
+  : {};
+const backendEnv = { ...backendFileEnv, ...process.env };
+const services = new Set();
+let stopping = false;
+let exitCode = 0;
+
+function isPortAvailable(port, host) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', (error) => {
+      if (error.code === 'EADDRINUSE' || error.code === 'EACCES') {
+        resolve(false);
+      } else {
+        reject(error);
+      }
+    });
+    server.listen(port, host, () => {
+      server.close((error) => error ? reject(error) : resolve(true));
+    });
+  });
+}
+
+async function findFrontendPort(preferredPort, host) {
+  for (let port = preferredPort; port <= 65535; port += 1) {
+    if (await isPortAvailable(port, host)) return port;
+  }
+  for (let port = 5173; port < preferredPort; port += 1) {
+    if (await isPortAvailable(port, host)) return port;
+  }
+  throw new Error('No available port found for the frontend (checked 5173-65535).');
+}
+
+function isFrontendHealthy(port, host) {
+  return new Promise((resolve) => {
+    const request = http.get({ hostname: host, port, path: '/', timeout: 1500 }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { body += chunk; });
+      response.on('end', () => {
+        resolve(
+          response.statusCode === 200 &&
+          body.includes('app-root') &&
+          body.includes('main.jsx')
+        );
+      });
+    });
+    request.once('timeout', () => {
+      request.destroy();
+      resolve(false);
+    });
+    request.once('error', () => resolve(false));
+  });
+}
+
+function isBackendHealthy(port) {
+  return new Promise((resolve) => {
+    const request = http.get({ hostname: 'localhost', port, path: '/health', timeout: 1500 }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { body += chunk; });
+      response.on('end', () => {
+        try {
+          resolve(response.statusCode === 200 && JSON.parse(body).status === 'ok');
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+    request.once('timeout', () => {
+      request.destroy();
+      resolve(false);
+    });
+    request.once('error', () => resolve(false));
+  });
+}
+
+function stopServices(code) {
+  if (stopping) return;
+  stopping = true;
+  exitCode = code;
+  for (const service of services) {
+    if (service.exitCode === null && service.signalCode === null) {
+      service.kill('SIGTERM');
+    }
+  }
+}
+
+function startService(name, entry, cwd, args, env) {
+  const service = spawn(process.execPath, [entry, ...args], {
+    cwd,
+    env,
+    stdio: 'inherit'
+  });
+  services.add(service);
+
+  service.once('error', (error) => {
+    console.error(`${name} failed to start:`, error);
+    stopServices(1);
+  });
+  service.once('close', (code, signal) => {
+    services.delete(service);
+    if (!stopping) {
+      console.error(`${name} exited unexpectedly (${signal || `code ${code}`}); stopping the other service.`);
+      stopServices(1);
+    }
+    if (stopping && services.size === 0) {
+      process.exitCode = exitCode;
+    }
+  });
+}
+
+process.once('SIGINT', () => stopServices(0));
+process.once('SIGTERM', () => stopServices(0));
+
+async function main() {
+  const configuredOrigin = new URL(backendEnv.FRONTEND_URL || 'http://localhost:5173');
+  if (configuredOrigin.protocol !== 'http:') {
+    throw new Error('The development frontend must use an http:// FRONTEND_URL.');
+  }
+  const preferredPort = Number(configuredOrigin.port) || 5173;
+  const backendPort = Number(backendEnv.PORT || 3001);
+  const frontendAlreadyRunning = await isFrontendHealthy(preferredPort, configuredOrigin.hostname);
+  const frontendPort = frontendAlreadyRunning
+    ? preferredPort
+    : await findFrontendPort(preferredPort, configuredOrigin.hostname);
+  const frontendUrl = `http://${configuredOrigin.hostname}:${frontendPort}`;
+  const backendRunning = await isBackendHealthy(backendPort);
+
+  if (backendRunning && frontendUrl !== configuredOrigin.origin) {
+    throw new Error(
+      `The backend is already running with CORS origin ${configuredOrigin.origin}, ` +
+      `but the frontend port ${frontendPort} is available. Stop that backend or free its configured frontend port.`
+    );
+  }
+
+  if (frontendAlreadyRunning) {
+    console.log(`Reusing the frontend already running at ${frontendUrl}`);
+  } else {
+    console.log(`Starting frontend at ${frontendUrl}`);
+  }
+  if (backendRunning) {
+    console.log(`Reusing the healthy authentication backend at http://localhost:${backendPort}`);
+  } else {
+    console.log('Starting authentication backend...');
+    startService(
+      'Backend',
+      path.join(backendDir, 'src', 'server.js'),
+      backendDir,
+      [],
+      { ...backendEnv, FRONTEND_URL: frontendUrl }
+    );
+  }
+
+  if (!frontendAlreadyRunning) {
+    startService(
+      'Frontend',
+      path.join(frontendDir, 'node_modules', 'vite', 'bin', 'vite.js'),
+      frontendDir,
+      ['--host', configuredOrigin.hostname, '--port', String(frontendPort), '--strictPort'],
+      process.env
+    );
+  }
+}
+
+main().catch((error) => {
+  console.error('Unable to start the web development services:', error);
+  process.exitCode = 1;
+});

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Save, Check } from 'lucide-react';
+import { Save, Check, FileCode2 } from 'lucide-react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { Button } from '../common/Button';
 
@@ -27,11 +27,18 @@ export function FileEditor() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: 'var(--text-muted)',
-          fontSize: '13px'
+          padding: '24px'
         }}
       >
-        Select a file from the explorer to preview or edit.
+        <div className="empty-state-box" style={{ maxWidth: '420px', width: '100%' }}>
+          <div className="empty-state-box__icon">
+            <FileCode2 size={20} />
+          </div>
+          <div className="empty-state-box__title">No file selected</div>
+          <p className="empty-state-box__desc">
+            Choose a file from the Workspace explorer or create a new artifact to inspect and edit code.
+          </p>
+        </div>
       </div>
     );
   }

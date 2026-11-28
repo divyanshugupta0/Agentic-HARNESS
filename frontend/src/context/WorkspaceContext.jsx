@@ -5,8 +5,9 @@ import { fileService } from '../services/fileService';
 const WorkspaceContext = createContext(null);
 
 export function WorkspaceProvider({ children }) {
-  const [currentTab, setCurrentTab] = useState(TABS.CHAT);
+  const [currentTab, setCurrentTab] = useState(TABS.DASHBOARD);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [files, setFiles] = useState(() => fileService.getFiles());
   const [openFileTabs, setOpenFileTabs] = useState(() => fileService.getOpenFileTabs());
   const [activeFile, setActiveFile] = useState(() => fileService.getActiveFile());
@@ -14,6 +15,14 @@ export function WorkspaceProvider({ children }) {
 
   const toggleSidebar = () => {
     setIsSidebarCollapsed((prev) => !prev);
+  };
+
+  const toggleMobileSidebar = () => {
+    setIsMobileSidebarOpen((prev) => !prev);
+  };
+
+  const closeMobileSidebar = () => {
+    setIsMobileSidebarOpen(false);
   };
 
   const openFile = (id) => {
@@ -73,6 +82,9 @@ export function WorkspaceProvider({ children }) {
         setCurrentTab,
         isSidebarCollapsed,
         toggleSidebar,
+        isMobileSidebarOpen,
+        toggleMobileSidebar,
+        closeMobileSidebar,
         files,
         openFileTabs,
         activeFile,

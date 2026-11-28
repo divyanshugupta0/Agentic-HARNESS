@@ -3,6 +3,7 @@ import './styles/variables.css';
 import './styles/global.css';
 import './styles/layout.css';
 import './styles/components.css';
+import './styles/platform.css';
 import './styles/responsive.css';
 
 import { AuthProvider } from './context/AuthContext';

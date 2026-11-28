@@ -4,9 +4,9 @@ const APPEARANCE_STORAGE_KEY = 'agentic_harness_appearance';
 const LEGACY_THEME_STORAGE_KEY = 'agentic_harness_theme';
 
 export const CHATGPT_THEMES = [
-  { id: 'default', label: 'Default', colors: ['#1d4ed8', '#38bdf8'] },
-  { id: 'light', label: 'Light', colors: ['#2563eb', '#dbeafe'] },
-  { id: 'dark', label: 'Dark', colors: ['#0f172a', '#38bdf8'] }
+  { id: 'default', label: 'Claude Cream', colors: ['#D58B60', '#F1EFE8'] },
+  { id: 'light', label: 'Light', colors: ['#D58B60', '#F1EFE8'] },
+  { id: 'dark', label: 'Dark', colors: ['#1F4ED8', '#38bdf8'] }
 ];
 
 export const CODEX_THEMES = [
@@ -34,8 +34,8 @@ const ACCENT_PRESETS = {
 };
 
 const PALETTES = {
-  default: { dark: ['#090b10', '#0f1219', '#151a23', '#202936', '#f3f6fb', '#a6b1c2', '#7b8798'], light: ['#f5f7fb', '#edf2fb', '#e8eefb', '#dfe7f4', '#111827', '#475569', '#64748b'] },
-  light: { dark: ['#10141c', '#171d27', '#202735', '#303c4d', '#f4f7fc', '#b6c1d1', '#8e9aab'], light: ['#ffffff', '#f8fafc', '#f1f5f9', '#e2e8f0', '#172033', '#475569', '#64748b'] },
+  default: { dark: ['#090b10', '#0f1219', '#151a23', '#202936', '#f3f6fb', '#a6b1c2', '#7b8798'], light: ['#FAF9F6', '#F3F1EA', '#FFFFFF', '#E6E3DA', '#292824', '#7b7870', '#77746C'] },
+  light: { dark: ['#10141c', '#171d27', '#202735', '#303c4d', '#f4f7fc', '#b6c1d1', '#8e9aab'], light: ['#FAF9F6', '#F3F1EA', '#FFFFFF', '#E6E3DA', '#292824', '#7b7870', '#77746C'] },
   dark: { dark: ['#07090d', '#0c0f14', '#141920', '#242d38', '#f5f7fa', '#aab4c2', '#7a8695'], light: ['#eef2f7', '#e3e9f1', '#d9e1eb', '#c8d2df', '#111827', '#475569', '#64748b'] },
   absolutely: { dark: ['#17100f', '#211715', '#30211e', '#47302a', '#fff4f0', '#dfbcb2', '#b89086'], light: ['#fff8f5', '#fff0e9', '#ffe8df', '#f4d8cb', '#32211d', '#705249', '#8d6a60'] },
   catppuccin: { dark: ['#1e1e2e', '#242438', '#302f46', '#45445f', '#f5e0dc', '#c6c1dc', '#a6adc8'], light: ['#eff1f5', '#e6e9ef', '#dce0e8', '#ccd0da', '#4c4f69', '#5c5f77', '#6c6f85'] },
@@ -74,7 +74,10 @@ function getSystemTheme() {
 
 function getPalette(colorTheme, mode) {
   const [background, surface, elevated, border, foreground, secondary, muted] = PALETTES[colorTheme][mode];
-  const themeAccent = APPEARANCE_THEMES.find(({ id }) => id === colorTheme)?.colors[0] || DEFAULT_ACCENT;
+  const selectedTheme = APPEARANCE_THEMES.find(({ id }) => id === colorTheme);
+  const themeAccent = colorTheme === 'default'
+    ? (mode === 'light' ? '#D58B60' : '#1F4ED8')
+    : (selectedTheme?.colors[0] || DEFAULT_ACCENT);
   return { background, surface, elevated, border, foreground, secondary, muted, themeAccent };
 }
 
@@ -99,10 +102,14 @@ export function ThemeProvider({ children }) {
     setAppearance((current) => ({ ...current, [key]: value }));
   };
   const setMode = (mode) => {
-    if (VALID_MODES.includes(mode)) updateAppearance('mode', mode);
+    if (!VALID_MODES.includes(mode)) return;
+    const colorTheme = mode === 'system' ? 'default' : mode;
+    setAppearance((current) => ({ ...current, mode, colorTheme, accent: '' }));
   };
   const setColorTheme = (colorTheme) => {
-    if (APPEARANCE_THEMES.some(({ id }) => id === colorTheme)) updateAppearance('colorTheme', colorTheme);
+    if (APPEARANCE_THEMES.some(({ id }) => id === colorTheme)) {
+      setAppearance((current) => ({ ...current, colorTheme, accent: '' }));
+    }
   };
   const setAccent = (accent) => updateAppearance('accent', accent);
   const setBackground = (background) => updateAppearance('background', background);
@@ -132,17 +139,18 @@ export function ThemeProvider({ children }) {
 
     root.setAttribute('data-theme', resolvedTheme);
     root.setAttribute('data-color-theme', appearance.colorTheme);
-    root.style.setProperty('--bg-primary', background);
+    const claudeLight = resolvedTheme === 'light' && (appearance.colorTheme === 'default' || appearance.colorTheme === 'light');
+    root.style.setProperty('--bg-primary', claudeLight ? '#FAF9F6' : background);
     root.style.setProperty('--background', background);
-    root.style.setProperty('--bg-secondary', palette.surface);
-    root.style.setProperty('--bg-tertiary', palette.elevated);
-    root.style.setProperty('--bg-elevated', palette.elevated);
-    root.style.setProperty('--bg-input', palette.surface);
-    root.style.setProperty('--bg-hover', palette.elevated);
-    root.style.setProperty('--bg-active', palette.border);
-    root.style.setProperty('--bg-overlay', resolvedTheme === 'dark' ? 'rgba(4, 6, 10, 0.82)' : 'rgba(15, 23, 42, 0.4)');
-    root.style.setProperty('--border-subtle', palette.border);
-    root.style.setProperty('--border-default', palette.border);
+    root.style.setProperty('--bg-secondary', claudeLight ? '#F3F1EA' : palette.surface);
+    root.style.setProperty('--bg-tertiary', claudeLight ? '#F1EFE8' : palette.elevated);
+    root.style.setProperty('--bg-elevated', claudeLight ? '#FFFFFF' : palette.elevated);
+    root.style.setProperty('--bg-input', claudeLight ? '#FFFFFF' : palette.surface);
+    root.style.setProperty('--bg-hover', claudeLight ? '#ECEAE2' : palette.elevated);
+    root.style.setProperty('--bg-active', claudeLight ? '#E6E3DA' : palette.border);
+    root.style.setProperty('--bg-overlay', claudeLight ? 'rgba(41, 40, 36, 0.40)' : (resolvedTheme === 'dark' ? 'rgba(4, 6, 10, 0.82)' : 'rgba(15, 23, 42, 0.4)'));
+    root.style.setProperty('--border-subtle', claudeLight ? '#EAE7DF' : palette.border);
+    root.style.setProperty('--border-default', claudeLight ? '#E6E3DA' : palette.border);
     root.style.setProperty('--text-primary', foreground);
     root.style.setProperty('--foreground', foreground);
     root.style.setProperty('--text-secondary', palette.secondary);

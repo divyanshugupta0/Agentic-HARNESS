@@ -1,5 +1,7 @@
 export const TABS = {
+  DASHBOARD: 'dashboard',
   CHAT: 'chat',
+  ORCHESTRATION: 'orchestration',
   FILES: 'files',
   MARKETPLACE: 'marketplace'
 };

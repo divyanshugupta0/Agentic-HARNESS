@@ -3,8 +3,9 @@
   "version": "1.0.0",
   "description": "Agentic Harness — Autonomous Local AI Agent Platform",
   "scripts": {
-    "dev": "npm --prefix agentic-harness run dev",
-    "start": "npm --prefix agentic-harness run dev",
+    "dev": "node scripts/web-dev.js",
+    "start": "node scripts/web-dev.js",
+    "desktop:dev": "npm --prefix agentic-harness run dev",
     "build": "npm --prefix agentic-harness run build",
     "frontend:dev": "npm --prefix frontend run dev",
     "frontend:build": "npm --prefix frontend run build",

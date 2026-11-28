@@ -1,16 +1,46 @@
-import React, { useState, useRef } from 'react';
-import { ArrowUp, Paperclip, Wrench, Square, Pause, Play, Check } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Paperclip, Wrench, Square, Pause, Play, Check, Sparkles, X } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
 import { BUILTIN_TOOLS } from '../../constants/tools';
+import { AVAILABLE_MODELS } from '../../constants/models';
 
 export function PromptInput({ inputRef, value, onChange, onSubmit }) {
-  const { agentStatus, stopAgent, pauseAgent, resumeAgent, activeTools, toggleTool } = useChat();
+  const {
+    agentStatus,
+    stopAgent,
+    pauseAgent,
+    resumeAgent,
+    activeTools,
+    toggleTool,
+    selectedModel
+  } = useChat();
   const [isToolsPopoverOpen, setIsToolsPopoverOpen] = useState(false);
   const [attachmentName, setAttachmentName] = useState(null);
   const fileInputRef = useRef(null);
+  const popoverRef = useRef(null);
 
   const isRunning = agentStatus === 'running';
   const isPaused = agentStatus === 'paused';
+  const activeModelObj =
+    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
+
+  useEffect(() => {
+    if (!isToolsPopoverOpen) return undefined;
+    const handleClickOutside = (e) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target)) {
+        setIsToolsPopoverOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setIsToolsPopoverOpen(false);
+    };
+    window.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [isToolsPopoverOpen]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -42,7 +72,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
               border: '1px solid var(--border-default)',
               borderRadius: 'var(--radius-sm)',
               fontSize: '12px',
-              color: 'var(--accent-cyan)',
+              color: 'var(--accent-color, var(--accent-cyan))',
               alignSelf: 'flex-start'
             }}
           >
@@ -51,9 +81,10 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
             <button
               type="button"
               onClick={() => setAttachmentName(null)}
-              style={{ marginLeft: '4px', cursor: 'pointer', color: 'var(--text-muted)' }}
+              style={{ marginLeft: '2px', display: 'inline-flex', color: 'var(--text-muted)' }}
+              aria-label="Remove attachment"
             >
-              ×
+              <X size={12} />
             </button>
           </div>
         )}
@@ -62,8 +93,8 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
           ref={inputRef}
           id="chat-prompt-input"
           className="prompt-composer__textarea"
-          placeholder="Ask Agentic Harness to analyze files, run tasks, or write code... (Shift+Enter for new line)"
-          rows={1}
+          placeholder="Ask Agentic Harness to analyze files, run tasks, or orchestrate workflows... (Shift+Enter for new line)"
+          rows={2}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -90,7 +121,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
             </button>
 
             {/* Tools Selector Popover Toggle */}
-            <div style={{ position: 'relative' }}>
+            <div style={{ position: 'relative' }} ref={popoverRef}>
               <button
                 type="button"
                 className={`prompt-composer__tool-badge ${isToolsPopoverOpen ? 'prompt-composer__tool-badge--active' : ''}`}
@@ -108,7 +139,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                     position: 'absolute',
                     bottom: 'calc(100% + 8px)',
                     left: 0,
-                    width: '260px',
+                    width: '280px',
                     backgroundColor: 'var(--bg-secondary)',
                     border: '1px solid var(--border-default)',
                     borderRadius: 'var(--radius-lg)',
@@ -120,37 +151,65 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                     gap: '4px'
                   }}
                 >
-                  <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', padding: '4px 6px' }}>
-                    Available Agent Tools
+                  <div
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      padding: '4px 6px'
+                    }}
+                  >
+                    Allowlisted Agent Tools
                   </div>
                   {BUILTIN_TOOLS.map((tool) => {
                     const isSelected = activeTools.includes(tool.id);
                     return (
-                      <div
+                      <button
                         key={tool.id}
+                        type="button"
                         onClick={() => toggleTool(tool.id)}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          padding: '6px 8px',
+                          gap: '10px',
+                          padding: '8px 10px',
                           borderRadius: 'var(--radius-md)',
                           backgroundColor: isSelected ? 'var(--bg-tertiary)' : 'transparent',
+                          border: isSelected ? '1px solid var(--border-default)' : '1px solid transparent',
                           cursor: 'pointer',
-                          fontSize: '12px'
+                          fontSize: '12px',
+                          textAlign: 'left',
+                          width: '100%'
                         }}
                       >
-                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{tool.name}</span>
-                          <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{tool.description}</span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                          <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+                            {tool.name}
+                          </span>
+                          <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                            {tool.description}
+                          </span>
                         </div>
-                        {isSelected && <Check size={14} color="var(--accent-cyan)" />}
-                      </div>
+                        {isSelected && (
+                          <Check
+                            size={14}
+                            style={{ color: 'var(--accent-color, var(--accent-cyan))', flexShrink: 0 }}
+                          />
+                        )}
+                      </button>
                     );
                   })}
                 </div>
               )}
             </div>
+
+            <span className="mono-chip" style={{ display: 'inline-flex' }}>
+              <Sparkles size={11} style={{ color: 'var(--accent-color, var(--accent-cyan))' }} />
+              {activeModelObj.name}
+            </span>
           </div>
 
           {/* Right Action: Send or Stop/Pause */}
@@ -186,7 +245,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
               onClick={onSubmit}
               title="Execute Mission (Enter)"
             >
-              <ArrowUp size={18} />
+              <ArrowUp size={17} />
             </button>
           </div>
         </div>

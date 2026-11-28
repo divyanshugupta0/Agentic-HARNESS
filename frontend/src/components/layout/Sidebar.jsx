@@ -1,13 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Plus,
   Search,
   MessageSquare,
   Trash2,
+  Pencil,
+  Check,
+  X,
   LogIn,
   LogOut,
   Settings,
-  Bot
+  Bot,
+  LayoutDashboard,
+  GitBranch,
+  FolderOpen,
+  LayoutGrid
 } from 'lucide-react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useChat } from '../../hooks/useChat';
@@ -17,14 +24,29 @@ import { groupConversationsByDate } from '../../utils/formatDate';
 import { Modal } from '../common/Modal';
 import { SettingsModal } from '../settings/SettingsModal';
 
+const PRIMARY_NAV = [
+  { id: TABS.DASHBOARD, label: 'Dashboard', icon: LayoutDashboard },
+  { id: TABS.CHAT, label: 'Agent Workspace', icon: MessageSquare },
+  { id: TABS.ORCHESTRATION, label: 'Orchestration', icon: GitBranch },
+  { id: TABS.FILES, label: 'Workspace Files', icon: FolderOpen },
+  { id: TABS.MARKETPLACE, label: 'Marketplace', icon: LayoutGrid }
+];
+
 export function Sidebar() {
-  const { isSidebarCollapsed, setCurrentTab } = useWorkspace();
+  const {
+    currentTab,
+    setCurrentTab,
+    isSidebarCollapsed,
+    isMobileSidebarOpen,
+    closeMobileSidebar
+  } = useWorkspace();
   const {
     conversations,
     activeConversationId,
     selectConversation,
     createNewChat,
     deleteConversation,
+    renameConversation,
     searchQuery,
     setSearchQuery
   } = useChat();
@@ -32,12 +54,52 @@ export function Sidebar() {
 
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [editingTitle, setEditingTitle] = useState('');
+
+  useEffect(() => {
+    const handleShortcut = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchModalOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
 
   const grouped = groupConversationsByDate(conversations);
 
   const handleNewChat = () => {
     createNewChat('New Agent Mission');
     setCurrentTab(TABS.CHAT);
+    closeMobileSidebar();
+  };
+
+  const handleSelectNav = (tabId) => {
+    setCurrentTab(tabId);
+    closeMobileSidebar();
+  };
+
+  const handleStartRename = (e, conv) => {
+    e.stopPropagation();
+    setEditingId(conv.id);
+    setEditingTitle(conv.title);
+  };
+
+  const handleSaveRename = (e, id) => {
+    e?.stopPropagation();
+    if (editingTitle.trim()) {
+      renameConversation(id, editingTitle.trim());
+    }
+    setEditingId(null);
+    setEditingTitle('');
+  };
+
+  const handleCancelRename = (e) => {
+    e?.stopPropagation();
+    setEditingId(null);
+    setEditingTitle('');
   };
 
   const filteredConversations = searchQuery
@@ -46,42 +108,143 @@ export function Sidebar() {
       )
     : null;
 
+  const renderConversationRow = (conv) => {
+    const isActive = conv.id === activeConversationId;
+    const isEditing = editingId === conv.id;
+
+    return (
+      <div
+        key={conv.id}
+        className={`sidebar__item ${isActive ? 'sidebar__item--active' : ''}`}
+        onClick={() => {
+          if (isEditing) return;
+          selectConversation(conv.id);
+          setCurrentTab(TABS.CHAT);
+          closeMobileSidebar();
+        }}
+        title={conv.title}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !isEditing) {
+            selectConversation(conv.id);
+            setCurrentTab(TABS.CHAT);
+            closeMobileSidebar();
+          }
+        }}
+      >
+        <MessageSquare size={14} style={{ flexShrink: 0 }} />
+        {!isSidebarCollapsed && (
+          <>
+            {isEditing ? (
+              <input
+                type="text"
+                className="sidebar__item-rename-input"
+                value={editingTitle}
+                onChange={(e) => setEditingTitle(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveRename(e, conv.id);
+                  if (e.key === 'Escape') handleCancelRename(e);
+                }}
+                autoFocus
+              />
+            ) : (
+              <span className="sidebar__item-title">{conv.title}</span>
+            )}
+
+            <div className="sidebar__item-actions">
+              {isEditing ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: '22px', height: '22px', color: 'var(--accent-emerald)' }}
+                    onClick={(e) => handleSaveRename(e, conv.id)}
+                    title="Save name"
+                  >
+                    <Check size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: '22px', height: '22px' }}
+                    onClick={handleCancelRename}
+                    title="Cancel"
+                  >
+                    <X size={12} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: '22px', height: '22px' }}
+                    onClick={(e) => handleStartRename(e, conv)}
+                    title="Rename mission"
+                  >
+                    <Pencil size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: '22px', height: '22px' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteConversation(conv.id);
+                    }}
+                    title="Delete mission"
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
   return (
     <aside
-      className={`sidebar ${isSidebarCollapsed ? 'sidebar--collapsed' : ''}`}
+      className={`sidebar ${isSidebarCollapsed ? 'sidebar--collapsed' : ''} ${
+        isMobileSidebarOpen ? 'sidebar--mobile-open' : ''
+      }`}
       id="sidebar-container"
     >
       {/* Top Section: Brand & Logo */}
       <div className="sidebar__header">
         <div className="sidebar__brand">
-          <div
-            style={{
-              width: '28px',
-              height: '28px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'linear-gradient(135deg, var(--accent-cyan), var(--accent-indigo))',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#fff',
-              flexShrink: 0
-            }}
-          >
+          <div className="sidebar__logo-badge">
             <Bot size={18} />
           </div>
           {!isSidebarCollapsed && (
-            <span className="sidebar__brand-text">Agentic Harness</span>
+            <div className="sidebar__brand-meta">
+              <span className="sidebar__brand-text">Agentic Harness</span>
+              <span className="sidebar__brand-sub">Autonomous AI Platform</span>
+            </div>
           )}
         </div>
+
+        <button
+          type="button"
+          className="btn-icon sidebar__mobile-close"
+          onClick={closeMobileSidebar}
+          aria-label="Close sidebar"
+        >
+          <X size={17} />
+        </button>
       </div>
 
-      {/* Actions: New Chat & Search */}
+      {/* Actions: New Mission & Search */}
       <div className="sidebar__actions">
         <button
           type="button"
           className="sidebar__new-chat-btn"
           onClick={handleNewChat}
-          title="Start a new chat"
+          title="Start a new mission"
           id="sidebar-new-chat-button"
         >
           <Plus size={16} />
@@ -102,27 +265,49 @@ export function Sidebar() {
         )}
       </div>
 
-      {/* Middle Section: Scrollable History */}
+      {/* Platform Navigation Links */}
+      <nav className="sidebar__nav" aria-label="Platform sections">
+        {PRIMARY_NAV.map((item) => {
+          const Icon = item.icon;
+          const active = currentTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`sidebar__nav-item ${active ? 'sidebar__nav-item--active' : ''}`}
+              onClick={() => handleSelectNav(item.id)}
+              title={item.label}
+            >
+              <Icon size={16} style={{ flexShrink: 0 }} />
+              {!isSidebarCollapsed && <span>{item.label}</span>}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Middle Section: Scrollable Mission History */}
       <div className="sidebar__history" id="sidebar-history-list">
         {filteredConversations ? (
           <div className="sidebar__group">
-            <span className="sidebar__group-title">Search Results</span>
-            {filteredConversations.map((conv) => (
-              <div
-                key={conv.id}
-                className={`sidebar__item ${conv.id === activeConversationId ? 'sidebar__item--active' : ''}`}
-                onClick={() => {
-                  selectConversation(conv.id);
-                  setCurrentTab(TABS.CHAT);
-                }}
-              >
-                <MessageSquare size={14} />
-                {!isSidebarCollapsed && (
-                  <span className="sidebar__item-title">{conv.title}</span>
-                )}
-              </div>
-            ))}
+            {!isSidebarCollapsed && (
+              <span className="sidebar__group-title">Search Results</span>
+            )}
+            {filteredConversations.length === 0 ? (
+              !isSidebarCollapsed && (
+                <div className="sidebar__empty-history">
+                  No missions match "{searchQuery}"
+                </div>
+              )
+            ) : (
+              filteredConversations.map(renderConversationRow)
+            )}
           </div>
+        ) : conversations.length === 0 ? (
+          !isSidebarCollapsed && (
+            <div className="sidebar__empty-history">
+              No missions yet. Start one above to begin.
+            </div>
+          )
         ) : (
           Object.entries(grouped).map(([groupTitle, list]) => {
             if (list.length === 0) return null;
@@ -131,41 +316,7 @@ export function Sidebar() {
                 {!isSidebarCollapsed && (
                   <span className="sidebar__group-title">{groupTitle}</span>
                 )}
-                {list.map((conv) => {
-                  const isActive = conv.id === activeConversationId;
-                  return (
-                    <div
-                      key={conv.id}
-                      className={`sidebar__item ${isActive ? 'sidebar__item--active' : ''}`}
-                      onClick={() => {
-                        selectConversation(conv.id);
-                        setCurrentTab(TABS.CHAT);
-                      }}
-                      title={conv.title}
-                    >
-                      <MessageSquare size={14} />
-                      {!isSidebarCollapsed && (
-                        <>
-                          <span className="sidebar__item-title">{conv.title}</span>
-                          <div className="sidebar__item-actions">
-                            <button
-                              type="button"
-                              className="btn-icon"
-                              style={{ width: '22px', height: '22px' }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                deleteConversation(conv.id);
-                              }}
-                              title="Delete conversation"
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
+                {list.map(renderConversationRow)}
               </div>
             );
           })
@@ -176,16 +327,16 @@ export function Sidebar() {
       <div className="sidebar__footer" id="sidebar-user-profile">
         {isAuthenticated ? (
           <div className="sidebar__profile">
-            <div className="sidebar__avatar">
+            <div className="sidebar__avatar" title={user.name}>
               {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
             </div>
             {!isSidebarCollapsed && (
               <>
                 <div className="sidebar__profile-info">
                   <span className="sidebar__username">{user.name}</span>
-                  <span className="sidebar__user-status">{user.role}</span>
+                  <span className="sidebar__user-status">{user.role || 'Operator'}</span>
                 </div>
-                <div style={{ display: 'flex', gap: '4px' }}>
+                <div style={{ display: 'flex', gap: '2px' }}>
                   <button
                     type="button"
                     className="btn-icon"
@@ -210,9 +361,10 @@ export function Sidebar() {
           <button
             type="button"
             className="btn btn--primary"
-            style={{ width: '100%' }}
+            style={{ width: '100%', padding: isSidebarCollapsed ? '8px 0' : undefined }}
             onClick={openSignInModal}
             id="sidebar-signin-button"
+            title="Sign In"
           >
             <LogIn size={15} />
             {!isSidebarCollapsed && <span>Sign In</span>}
@@ -229,38 +381,65 @@ export function Sidebar() {
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div className="auth-form__input-wrapper">
-            <Search size={16} color="var(--text-muted)" />
+            <Search size={16} style={{ color: 'var(--text-muted)' }} />
             <input
               type="text"
               className="auth-form__input"
-              placeholder="Type to filter conversations..."
+              placeholder="Type to filter missions..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               autoFocus
             />
+            {searchQuery && (
+              <button
+                type="button"
+                className="btn-icon"
+                style={{ width: '24px', height: '24px' }}
+                onClick={() => setSearchQuery('')}
+                title="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
-          <div style={{ maxHeight: '280px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <div
+            style={{
+              maxHeight: '280px',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px'
+            }}
+          >
             {conversations
               .filter((c) => c.title.toLowerCase().includes(searchQuery.toLowerCase()))
               .map((conv) => (
-                <div
+                <button
                   key={conv.id}
+                  type="button"
+                  className="history-row"
                   onClick={() => {
                     selectConversation(conv.id);
                     setCurrentTab(TABS.CHAT);
                     setIsSearchModalOpen(false);
-                  }}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: 'var(--radius-md)',
-                    backgroundColor: 'var(--bg-tertiary)',
-                    cursor: 'pointer',
-                    fontSize: '13px'
+                    closeMobileSidebar();
                   }}
                 >
-                  {conv.title}
-                </div>
+                  <div className="history-row__main">
+                    <span className="history-row__title">{conv.title}</span>
+                    <span className="history-row__meta">
+                      {(conv.messages || []).length} messages
+                    </span>
+                  </div>
+                </button>
               ))}
+            {conversations.filter((c) =>
+              c.title.toLowerCase().includes(searchQuery.toLowerCase())
+            ).length === 0 && (
+              <div className="sidebar__empty-history">
+                No matching missions found.
+              </div>
+            )}
           </div>
         </div>
       </Modal>

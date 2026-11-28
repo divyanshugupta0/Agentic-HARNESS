@@ -3,6 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try {
+        const saved = JSON.parse(localStorage.getItem('agentic_harness_appearance') || '{}');
+        const legacy = localStorage.getItem('agentic_harness_theme');
+        const mode = ['system', 'light', 'dark'].includes(saved.mode)
+          ? saved.mode
+          : (['light', 'dark'].includes(legacy) ? legacy : 'system');
+        const resolved = mode === 'system'
+          ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          : mode;
+        document.documentElement.setAttribute('data-theme', resolved);
+      } catch (_) {
+        document.documentElement.setAttribute(
+          'data-theme',
+          window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        );
+      }
+    </script>
     <title>Agentic Harness — Autonomous Local AI Agent Platform</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

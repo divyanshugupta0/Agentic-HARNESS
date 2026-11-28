@@ -17,7 +17,23 @@ if (fs.existsSync(frontendDir)) {
   }
 }
 
-// 2. Start Electron
+// 2. Start backend SQLite profile service
+const backendDir = path.resolve(__dirname, '../../backend');
+let backendProcess;
+if (fs.existsSync(backendDir)) {
+  console.log('Starting backend Firebase profile service...');
+  try {
+    backendProcess = spawn(process.execPath, ['src/firebaseProfileServer.js'], {
+      cwd: backendDir,
+      stdio: 'inherit',
+      env: { ...process.env }
+    });
+  } catch (err) {
+    console.warn(`Unable to start backend profile server: ${err.message}`);
+  }
+}
+
+// 3. Start Electron
 let electronBinary;
 try {
   electronBinary = require('electron');
@@ -38,5 +54,8 @@ const electron = spawn(electronBinary, [mainPath], {
 });
 
 electron.on('close', (code) => {
+  if (backendProcess && !backendProcess.killed) {
+    backendProcess.kill();
+  }
   console.log(`Electron process exited with code ${code}`);
 });

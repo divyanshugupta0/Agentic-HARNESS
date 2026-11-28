@@ -86,16 +86,23 @@ cp src/config/.env.example src/config/.env
 
 ### 3. Run Development Server
 
-**Option A: Launch Electron Desktop Application (Recommended)**
+**Option A: Run the Web Frontend and Authentication Backend Together**
+From the repository root, run:
 ```bash
 npm run dev
 ```
 
-**Option B: Standalone Web Browser Preview**
+**Option B: Launch the Electron Desktop Application**
+From the repository root, run:
+```bash
+npm run desktop:dev
+```
+
+**Option C: Run Only the Frontend**
 ```bash
 npm run frontend:dev
-# Available at http://localhost:5173
 ```
+The frontend selects an available port starting at 5173. The combined development command configures the backend's CORS origin to match.
 
 ### 4. Build for Production
 
