@@ -98,7 +98,6 @@ export function FileExplorer() {
               Create a file using the + button above.
             </p>
           </div>
-<<<<<<< HEAD
         ) : (() => {
           const filteredFiles = files.filter((file) =>
             !fileFilter.trim() || file.name.toLowerCase().includes(fileFilter.trim().toLowerCase())
@@ -139,40 +138,6 @@ export function FileExplorer() {
             );
           });
         })()}
-=======
-        ) : (
-          files
-            .filter((f) => !fileFilter.trim() || f.name.toLowerCase().includes(fileFilter.trim().toLowerCase()))
-            .map((file) => {
-              const isActive = activeFile?.id === file.id;
-              return (
-                <div
-                  key={file.id}
-                  className={`files-workspace__tree-item ${isActive ? 'files-workspace__tree-item--active' : ''}`}
-                  onClick={() => openFile(file.id)}
-                >
-                  {getFileIcon(file.type)}
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {file.name}
-                  </span>
-                  {file.isDirty && <span className="files-workspace__dirty-badge" title="Unsaved changes" />}
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    style={{ width: '22px', height: '22px' }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteFile(file.id);
-                    }}
-                    title="Delete File"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              );
-            })
-        )}
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
       </div>
 
       {/* Recently Modified Files */}

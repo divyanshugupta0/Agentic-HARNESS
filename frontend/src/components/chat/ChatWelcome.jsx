@@ -1,11 +1,7 @@
 import React from 'react';
 import { Bot, Search, Globe, FileCode, Cpu, ShieldCheck, Sparkles } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
-<<<<<<< HEAD
 import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
-=======
-import { getAvailableModels } from '../../constants/models';
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
 
 const STARTER_SUGGESTIONS = [
   {
@@ -40,14 +36,8 @@ const STARTER_SUGGESTIONS = [
 
 export function ChatWelcome({ onSelectSuggestion }) {
   const { selectedModel, activeTools } = useChat();
-  const availableModels = getAvailableModels();
   const activeModelObj =
-<<<<<<< HEAD
     AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
-=======
-    availableModels.find((m) => m.id === selectedModel) ||
-    availableModels[0] || { name: 'No Model Configured' };
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
 
   return (
     <div className="chat-welcome" id="chat-welcome-screen">

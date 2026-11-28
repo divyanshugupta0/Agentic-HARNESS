@@ -228,7 +228,10 @@ function startElectron(frontendUrl, backendPort) {
     );
   }
 
-  if (await waitForFrontend(frontendPort, configuredOrigin.hostname)) {
+  if (
+    process.env.AGENTIC_HARNESS_DESKTOP !== '1'
+    && await waitForFrontend(frontendPort, configuredOrigin.hostname)
+  ) {
     startElectron(frontendUrl, backendPort);
   }
 }

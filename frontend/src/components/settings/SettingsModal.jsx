@@ -51,10 +51,7 @@ export function SettingsModal({
             Back to app
           </button>
           <span className="settings-sidebar__category">Workspace</span>
-<<<<<<< HEAD
 
-=======
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
           {SETTINGS_CATEGORIES.map((cat) => {
             const Icon = cat.icon;
             const isActive = activePage === cat.id;

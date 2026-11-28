@@ -1,20 +1,13 @@
 import React, { useState } from 'react';
 import {
-<<<<<<< HEAD
   AlertTriangle,
   Bot,
   Brain,
   Check,
   CheckCircle2,
-=======
-  Sparkles,
-  Bot,
-  User,
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
   ChevronDown,
   ChevronRight,
   Copy,
-<<<<<<< HEAD
   Cpu,
   FileText,
   FolderOpen,
@@ -44,17 +37,6 @@ function getStepIcon(text = '') {
   return CheckCircle2;
 }
 
-=======
-  Terminal,
-  Brain,
-  AlertTriangle,
-  FolderOpen,
-  FileText
-} from 'lucide-react';
-import { MarkdownContent } from './MarkdownContent';
-import { useWorkspace } from '../../hooks/useWorkspace';
-
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
 function ThinkingBadge({ text, isStreaming }) {
   const [isOpen, setIsOpen] = useState(false);
   const expanded = isOpen || isStreaming;
@@ -104,11 +86,6 @@ export function ChatMessage({ message }) {
     setTimeout(() => setIsCopied(false), 1800);
   };
 
-<<<<<<< HEAD
-=======
-  const cleanedThinking = message.thinking || '';
-
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
   if (isUser) {
     const attachments = Array.isArray(message.attachments) ? message.attachments : [];
     return (
@@ -195,7 +172,6 @@ export function ChatMessage({ message }) {
           </div>
         ) : (
           <>
-<<<<<<< HEAD
             {cleanedThinking && (
               <div className="chat-message__thinking">
                 <button
@@ -215,54 +191,6 @@ export function ChatMessage({ message }) {
                     <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{cleanedThinking}</pre>
                   </div>
                 )}
-=======
-            {(message.thinking || hasSteps) && (
-              <div className="chat-message__pills">
-                {message.thinking && (
-                  <button
-                    type="button"
-                    className={`chat-message__pill${isThinkingOpen ? ' chat-message__pill--open' : ''}`}
-                    onClick={() => setIsThinkingOpen((prev) => !prev)}
-                  >
-                    <Brain size={12} />
-                    <span>{message.isExecuting ? 'Reasoning...' : 'Thought process'}</span>
-                    {isThinkingOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
-                )}
-
-                {hasSteps && (
-                  <button
-                    type="button"
-                    className={`chat-message__pill${isTraceOpen ? ' chat-message__pill--open' : ''}`}
-                    onClick={() => setIsTraceOpen((prev) => !prev)}
-                  >
-                    <Terminal size={12} />
-                    <span>
-                      {message.executionSteps.length}{' '}
-                      {message.executionSteps.length === 1 ? 'step' : 'steps'}
-                    </span>
-                    {isTraceOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {(isThinkingOpen || (message.isExecuting && message.thinking && !message.content)) && message.thinking && (
-              <div className="chat-message__thinking-body">
-                <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{cleanedThinking}</pre>
-              </div>
-            )}
-
-            {isTraceOpen && hasSteps && (
-              <div className="chat-message__execution">
-                <div className="chat-message__execution-list">
-                  {message.executionSteps.map((step, idx) => (
-                    <div key={idx} className="chat-message__execution-item">
-                      {step}
-                    </div>
-                  ))}
-                </div>
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
               </div>
             )}
             {message.isExecuting && !message.content ? (
@@ -274,13 +202,8 @@ export function ChatMessage({ message }) {
             ) : (
               <div className={`chat-message__bubble${message.isError ? ' chat-message__bubble--error' : ''}`}>
                 <MarkdownContent content={message.content} />
-<<<<<<< HEAD
               </div>
             )}
-=======
-              )}
-            </div>
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
           </>
         )}
 
@@ -344,10 +267,6 @@ export function ChatMessage({ message }) {
           </div>
         )}
 
-<<<<<<< HEAD
-=======
-        {/* Minimal Footer */}
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
         <div className="chat-message__meta">
           <span>{message.timestamp}</span>
           {message.content && !message.isExecuting && (

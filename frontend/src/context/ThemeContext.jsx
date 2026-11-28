@@ -4,7 +4,7 @@ const APPEARANCE_STORAGE_KEY = 'agentic_harness_appearance';
 const LEGACY_THEME_STORAGE_KEY = 'agentic_harness_theme';
 
 export const CHATGPT_THEMES = [
-  { id: 'default', label: 'Claude Cream', colors: ['#D58B60', '#F1EFE8'] },
+  { id: 'default', label: 'System Default', colors: ['#D58B60', '#F1EFE8'] },
   { id: 'light', label: 'Light', colors: ['#D58B60', '#F1EFE8'] },
   { id: 'dark', label: 'Dark', colors: ['#1F4ED8', '#38bdf8'] }
 ];
@@ -34,7 +34,7 @@ const ACCENT_PRESETS = {
 };
 
 const PALETTES = {
-  default: { dark: ['#090b10', '#0f1219', '#151a23', '#202936', '#f3f6fb', '#a6b1c2', '#7b8798'], light: ['#FAF9F6', '#F3F1EA', '#FFFFFF', '#E6E3DA', '#292824', '#7b7870', '#77746C'] },
+  default: { dark: ['#FAF9F6', '#F3F1EA', '#FFFFFF', '#E6E3DA', '#292824', '#7b7870', '#77746C'], light: ['#FAF9F6', '#F3F1EA', '#FFFFFF', '#E6E3DA', '#292824', '#7b7870', '#77746C'] },
   light: { dark: ['#10141c', '#171d27', '#202735', '#303c4d', '#f4f7fc', '#b6c1d1', '#8e9aab'], light: ['#FAF9F6', '#F3F1EA', '#FFFFFF', '#E6E3DA', '#292824', '#7b7870', '#77746C'] },
   dark: { dark: ['#07090d', '#0c0f14', '#141920', '#242d38', '#f5f7fa', '#aab4c2', '#7a8695'], light: ['#eef2f7', '#e3e9f1', '#d9e1eb', '#c8d2df', '#111827', '#475569', '#64748b'] },
   absolutely: { dark: ['#17100f', '#211715', '#30211e', '#47302a', '#fff4f0', '#dfbcb2', '#b89086'], light: ['#fff8f5', '#fff0e9', '#ffe8df', '#f4d8cb', '#32211d', '#705249', '#8d6a60'] },
@@ -72,7 +72,7 @@ function getPalette(colorTheme, mode) {
   const [background, surface, elevated, border, foreground, secondary, muted] = PALETTES[colorTheme][mode];
   const selectedTheme = APPEARANCE_THEMES.find(({ id }) => id === colorTheme);
   const themeAccent = colorTheme === 'default'
-    ? (mode === 'light' ? '#D58B60' : '#1F4ED8')
+    ? '#D58B60'
     : (selectedTheme?.colors[0] || DEFAULT_ACCENT);
   return { background, surface, elevated, border, foreground, secondary, muted, themeAccent };
 }
@@ -91,7 +91,7 @@ function getContrastForeground(color) {
 
 export function ThemeProvider({ children }) {
   const [appearance, setAppearance] = useState(readAppearance);
-  const resolvedTheme = appearance.mode === 'dark' ? 'dark' : 'light';
+  const resolvedTheme = appearance.mode === 'system' ? 'light' : appearance.mode;
 
   const updateAppearance = (key, value) => {
     setAppearance((current) => ({ ...current, [key]: value }));
@@ -103,7 +103,17 @@ export function ThemeProvider({ children }) {
   };
   const setColorTheme = (colorTheme) => {
     if (APPEARANCE_THEMES.some(({ id }) => id === colorTheme)) {
-      setAppearance((current) => ({ ...current, colorTheme, accent: '' }));
+      const mode = colorTheme === 'default'
+        ? 'system'
+        : (colorTheme === 'light' || colorTheme === 'dark'
+          ? colorTheme
+          : 'system');
+      setAppearance((current) => ({
+        ...current,
+        mode,
+        colorTheme,
+        accent: ''
+      }));
     }
   };
   const setAccent = (accent) => updateAppearance('accent', accent);

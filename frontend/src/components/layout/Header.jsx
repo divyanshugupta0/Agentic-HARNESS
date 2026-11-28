@@ -20,7 +20,8 @@ import {
   Monitor,
   ShieldCheck,
   Mic,
-  Cpu
+  Cpu,
+  Settings
 } from 'lucide-react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useChat } from '../../hooks/useChat';
@@ -192,13 +193,8 @@ export function Header() {
         </button>
       </nav>
 
-<<<<<<< HEAD
       {/* Right Section: Runtime Controls, Live Audio, Settings & Agent Status */}
       <div className="header__right">
-=======
-      {/* Right Section: Runtime Controls, Live Audio & Agent Status Pill */}
-      <div className="header__right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
         {(agentStatus === 'running' || agentStatus === 'paused') && (
           <div className="header__runtime-controls">
             <button
@@ -258,7 +254,6 @@ export function Header() {
           />
           <span style={{ textTransform: 'capitalize' }}>{agentStatus}</span>
         </div>
-<<<<<<< HEAD
 
         <button
           type="button"
@@ -293,8 +288,6 @@ export function Header() {
         >
           <Settings size={17} />
         </button>
-=======
->>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
       </div>
 
       <SettingsModal
