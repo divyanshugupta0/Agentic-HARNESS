@@ -4,7 +4,7 @@ dns.setDefaultResultOrder('ipv4first');
 const path = require('node:path');
 const fs = require('node:fs');
 const dotenv = require('dotenv');
-const Database = require('better-sqlite3');
+const { openDatabase } = require('./sqliteDatabase');
 const passport = require('passport');
 const { createApp } = require('./app');
 const { loadConfig } = require('./config');
@@ -19,7 +19,7 @@ const config = loadConfig();
 
 async function start() {
   fs.mkdirSync(path.dirname(config.databasePath), { recursive: true });
-  const database = new Database(config.databasePath);
+  const database = openDatabase(config.databasePath);
   database.pragma('journal_mode = WAL');
   database.pragma('foreign_keys = ON');
   const users = createUserRepository(database);

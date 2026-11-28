@@ -27,8 +27,11 @@ export function ChatWorkspace() {
 
   const messages = activeConversation?.messages || [];
   const isEmpty = messages.length === 0;
+<<<<<<< HEAD
   const activeModelObj =
     AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
+=======
+>>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
   const lastMsg = messages[messages.length - 1];
   const lastContent = lastMsg?.content || '';
   const lastThinking = lastMsg?.thinking || '';
@@ -95,8 +98,8 @@ export function ChatWorkspace() {
             <Loader2 size={15} className={agentStatus === 'running' ? 'chat-live-banner__spinner' : ''} />
             <span>
               {agentStatus === 'running'
-                ? `Executing mission with ${activeModelObj.name}...`
-                : `Execution paused (${activeModelObj.name})`}
+                ? `Executing mission...`
+                : `Execution paused`}
             </span>
             <StatusBadge status={agentStatus} />
           </div>

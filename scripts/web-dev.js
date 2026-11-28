@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process');
 const rootDir = path.resolve(__dirname, '..');
 const frontendDir = path.join(rootDir, 'frontend');
 const backendDir = path.join(rootDir, 'backend');
+const electronDir = path.join(rootDir, 'agentic-harness');
 const backendRequire = createRequire(path.join(backendDir, 'package.json'));
 const dotenv = backendRequire('dotenv');
 const backendEnvPath = path.join(backendDir, '.env');
@@ -166,6 +167,57 @@ async function main() {
     );
   }
 
+async function waitForFrontend(port, host, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline && !stopping) {
+    if (await isFrontendHealthy(port, host)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+}
+
+function startElectron(frontendUrl, backendPort) {
+  let electronBinary;
+  try {
+    const electronRequire = createRequire(path.join(electronDir, 'package.json'));
+    electronBinary = electronRequire('electron');
+  } catch {
+    const fallback = path.join(
+      electronDir,
+      'node_modules',
+      'electron',
+      'dist',
+      process.platform === 'win32' ? 'electron.exe' : 'electron'
+    );
+    if (!fs.existsSync(fallback)) {
+      console.warn('Electron binary not found; continuing with web dev servers only.');
+      return;
+    }
+    electronBinary = fallback;
+  }
+
+  const electronEnv = {
+    ...process.env,
+    VITE_DEV_SERVER_URL: frontendUrl,
+    AUTH_API_URL: `http://localhost:${backendPort}`
+  };
+  delete electronEnv.ELECTRON_RUN_AS_NODE;
+
+  console.log(`Launching Electron desktop app (${frontendUrl})...`);
+  const electron = spawn(electronBinary, [path.join(electronDir, 'src', 'main', 'main.js')], {
+    cwd: electronDir,
+    env: electronEnv,
+    stdio: 'inherit'
+  });
+  services.add(electron);
+  electron.once('error', (error) => {
+    console.error('Electron failed to start:', error);
+  });
+  electron.once('close', () => {
+    services.delete(electron);
+  });
+}
+
   if (!frontendAlreadyRunning) {
     startService(
       'Frontend',
@@ -174,6 +226,10 @@ async function main() {
       ['--host', configuredOrigin.hostname, '--port', String(frontendPort), '--strictPort'],
       process.env
     );
+  }
+
+  if (await waitForFrontend(frontendPort, configuredOrigin.hostname)) {
+    startElectron(frontendUrl, backendPort);
   }
 }
 

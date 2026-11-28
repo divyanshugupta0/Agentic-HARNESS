@@ -880,6 +880,7 @@
   border: none;
   padding: 2px 0;
   color: var(--text-primary);
+<<<<<<< HEAD
 }
 
 .chat-message--user .chat-message__bubble {
@@ -893,6 +894,8 @@
   border: 1px solid color-mix(in srgb, var(--accent-color, var(--accent-blue)) 70%, transparent);
   color: var(--accent-foreground, #ffffff);
   white-space: pre-wrap;
+=======
+>>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
 }
 
 .chat-message__bubble--error {
@@ -985,6 +988,10 @@
 
 .chat-message__typing-dot:nth-child(3) {
   animation-delay: 0.36s;
+<<<<<<< HEAD
+=======
+}
+>>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
 }
 
 /* Thinking & Reasoning Collapse (DeepSeek / Claude style) */

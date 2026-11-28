@@ -14,7 +14,6 @@ import {
   PanelLeftClose,
   PanelLeft,
   Menu,
-  Settings,
   Pause,
   Play,
   Square,
@@ -193,8 +192,13 @@ export function Header() {
         </button>
       </nav>
 
+<<<<<<< HEAD
       {/* Right Section: Runtime Controls, Live Audio, Settings & Agent Status */}
       <div className="header__right">
+=======
+      {/* Right Section: Runtime Controls, Live Audio & Agent Status Pill */}
+      <div className="header__right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+>>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
         {(agentStatus === 'running' || agentStatus === 'paused') && (
           <div className="header__runtime-controls">
             <button
@@ -218,6 +222,31 @@ export function Header() {
           </div>
         )}
 
+        {/* Live Audio Button */}
+        {openLiveAudio && (
+          <button
+            type="button"
+            onClick={openLiveAudio}
+            title="Launch Live Audio Mode"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 12px',
+              borderRadius: 'var(--radius-full)',
+              background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(168, 85, 247, 0.25))',
+              border: '1px solid var(--accent-cyan)',
+              color: 'var(--text-primary)',
+              fontSize: '11px',
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            <Mic size={13} color="var(--accent-cyan)" />
+            <span>Live Audio</span>
+          </button>
+        )}
+
         <div
           className="header__status-pill"
           id="agent-status-indicator"
@@ -229,6 +258,7 @@ export function Header() {
           />
           <span style={{ textTransform: 'capitalize' }}>{agentStatus}</span>
         </div>
+<<<<<<< HEAD
 
         <button
           type="button"
@@ -263,6 +293,8 @@ export function Header() {
         >
           <Settings size={17} />
         </button>
+=======
+>>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
       </div>
 
       <SettingsModal

@@ -1,9 +1,18 @@
+<<<<<<< HEAD
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Paperclip, Wrench, Square, Pause, Play, Check, Sparkles, Mic, FileText } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { BUILTIN_TOOLS } from '../../constants/tools';
 import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
+=======
+import React, { useState, useRef, useEffect } from 'react';
+import { ArrowUp, Paperclip, Wrench, Square, Pause, Play, Check, Sparkles, X, Mic, FileText } from 'lucide-react';
+import { useChat } from '../../hooks/useChat';
+import { useWorkspace } from '../../hooks/useWorkspace';
+import { BUILTIN_TOOLS } from '../../constants/tools';
+import { getAvailableModels } from '../../constants/models';
+>>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
 
 export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   const {
@@ -24,8 +33,14 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
 
   const isRunning = agentStatus === 'running';
   const isPaused = agentStatus === 'paused';
+  const availableModels = getAvailableModels();
   const activeModelObj =
+<<<<<<< HEAD
     AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
+=======
+    availableModels.find((m) => m.id === selectedModel) ||
+    availableModels[0] || { name: 'No Model Configured' };
+>>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
 
   useEffect(() => {
     if (!isToolsPopoverOpen) return undefined;

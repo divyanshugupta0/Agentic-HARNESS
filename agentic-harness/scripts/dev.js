@@ -57,9 +57,20 @@ async function waitForServices(timeoutMs = 30000) {
   throw new Error('Frontend and authentication backend did not become ready in time.');
 }
 
+<<<<<<< HEAD
 async function main() {
   console.log('Building the frontend for Electron...');
   execSync('npm run build', { stdio: 'inherit', cwd: frontendDir });
+=======
+// 2. Start Electron
+const authPort = Number(process.env.PORT || 3001);
+let electronBinary;
+try {
+  electronBinary = require('electron');
+} catch (e) {
+  electronBinary = path.join(__dirname, '../node_modules/electron/dist/electron.exe');
+}
+>>>>>>> 89def9bcae9df8d72328804b975234d97edf5d9e
 
   const serviceManager = spawn(
     process.execPath,
