@@ -1,14 +1,20 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
 import { TABS } from '../constants/navigation';
 import { fileService } from '../services/fileService';
+import { api } from '../services/api';
 
 const WorkspaceContext = createContext(null);
 
 export function WorkspaceProvider({ children }) {
   const [currentTab, setCurrentTab] = useState(TABS.DASHBOARD);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+<<<<<<< HEAD
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+=======
+  const [isLiveAudioOpen, setIsLiveAudioOpen] = useState(false);
+>>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
   const [files, setFiles] = useState(() => fileService.getFiles());
+  const [projectRoot, setProjectRoot] = useState(() => fileService.getProjectRoot());
   const [openFileTabs, setOpenFileTabs] = useState(() => fileService.getOpenFileTabs());
   const [activeFile, setActiveFile] = useState(() => fileService.getActiveFile());
   const [recentlyModified, setRecentlyModified] = useState(() => fileService.getRecentlyModified());
@@ -17,6 +23,7 @@ export function WorkspaceProvider({ children }) {
     setIsSidebarCollapsed((prev) => !prev);
   };
 
+<<<<<<< HEAD
   const toggleMobileSidebar = () => {
     setIsMobileSidebarOpen((prev) => !prev);
   };
@@ -24,6 +31,10 @@ export function WorkspaceProvider({ children }) {
   const closeMobileSidebar = () => {
     setIsMobileSidebarOpen(false);
   };
+=======
+  const openLiveAudio = () => setIsLiveAudioOpen(true);
+  const closeLiveAudio = () => setIsLiveAudioOpen(false);
+>>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
 
   const openFile = (id) => {
     const file = fileService.openFile(id);
@@ -75,6 +86,64 @@ export function WorkspaceProvider({ children }) {
     setRecentlyModified(fileService.getRecentlyModified());
   };
 
+  const applyLoadedProject = (res) => {
+    if (!res || !res.success || !Array.isArray(res.files)) return false;
+    const updated = fileService.setProjectFiles({
+      projectPath: res.projectPath,
+      projectName: res.projectName,
+      files: res.files
+    });
+    setProjectRoot(updated.projectRoot);
+    setFiles([...updated.files]);
+    setOpenFileTabs(fileService.getOpenFileTabs());
+    setActiveFile(updated.activeFile);
+    setRecentlyModified(fileService.getRecentlyModified());
+    setCurrentTab(TABS.FILES);
+    return true;
+  };
+
+  const openProjectFolder = async (folderPath = '') => {
+    try {
+      const res = folderPath
+        ? await api.send('project:read-folder', { path: folderPath })
+        : await api.send('dialog:open-project');
+      return applyLoadedProject(res);
+    } catch (err) {
+      console.error('Failed to open project folder:', err);
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    const syncProjectOnMount = async () => {
+      const root = fileService.getProjectRoot();
+      if (root?.path) {
+        await api.send('project:set-cwd', { path: root.path }).catch(() => {});
+      }
+    };
+    syncProjectOnMount();
+
+    const onRefresh = async () => {
+      const root = fileService.getProjectRoot();
+      if (!root?.path) return;
+      try {
+        const res = await api.send('project:read-folder', { path: root.path });
+        if (res?.success && Array.isArray(res.files)) {
+          const updated = fileService.setProjectFiles({
+            projectPath: res.projectPath,
+            projectName: res.projectName,
+            files: res.files
+          });
+          setFiles([...updated.files]);
+          setOpenFileTabs(fileService.getOpenFileTabs());
+          setRecentlyModified(fileService.getRecentlyModified());
+        }
+      } catch (_) {}
+    };
+    window.addEventListener('workspace:refresh-project', onRefresh);
+    return () => window.removeEventListener('workspace:refresh-project', onRefresh);
+  }, []);
+
   return (
     <WorkspaceContext.Provider
       value={{
@@ -82,10 +151,18 @@ export function WorkspaceProvider({ children }) {
         setCurrentTab,
         isSidebarCollapsed,
         toggleSidebar,
+<<<<<<< HEAD
         isMobileSidebarOpen,
         toggleMobileSidebar,
         closeMobileSidebar,
+=======
+        isLiveAudioOpen,
+        setIsLiveAudioOpen,
+        openLiveAudio,
+        closeLiveAudio,
+>>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
         files,
+        projectRoot,
         openFileTabs,
         activeFile,
         recentlyModified,
@@ -94,7 +171,8 @@ export function WorkspaceProvider({ children }) {
         updateFileContent,
         saveActiveFile,
         createFile,
-        deleteFile
+        deleteFile,
+        openProjectFolder
       }}
     >
       {children}
