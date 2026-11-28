@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ahGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e3a8a" />
+      <stop offset="60%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#dc2626" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#ahGrad)" />
+  <path
+    d="M32 15L18 46h6.5l2.8-6.8h9.4L39.5 46H46L32 15zm-2.4 18.2L32 26.8l2.4 6.4h-4.8z"
+    fill="#ffffff"
+  />
+  <circle cx="48" cy="16" r="4" fill="#faf7f2" />
+</svg>
