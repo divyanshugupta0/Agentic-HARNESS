@@ -1,5 +1,6 @@
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const GitHubStrategy = require('passport-github2').Strategy;
+const FacebookStrategy = require('passport-facebook').Strategy;
 const MicrosoftStrategy = require('passport-microsoft').Strategy;
 
 function userFromProfile(provider, profile) {
@@ -33,6 +34,25 @@ function configurePassport(passport, config, users) {
       { ...config.github, scope: ['user:email'], state: true },
       (_accessToken, _refreshToken, profile, done) => {
         users.upsertProviderUser('github', userFromProfile('github', profile))
+          .then((user) => done(null, user), done);
+      }
+    ));
+  }
+
+  if (config.facebook.enabled !== false
+    && config.facebook.clientID
+    && config.facebook.clientSecret) {
+    passport.use(new FacebookStrategy(
+      {
+        clientID: config.facebook.clientID,
+        clientSecret: config.facebook.clientSecret,
+        callbackURL: config.facebook.callbackURL,
+        graphAPIVersion: 'v27.0',
+        profileFields: ['id', 'displayName', 'photos', 'email'],
+        state: true
+      },
+      (_accessToken, _refreshToken, profile, done) => {
+        users.upsertProviderUser('facebook', userFromProfile('facebook', profile))
           .then((user) => done(null, user), done);
       }
     ));
@@ -78,7 +98,7 @@ function configurePassport(passport, config, users) {
 
   passport.deserializeUser((user, done) => {
     if (!user || typeof user.id !== 'string'
-      || !['password', 'google', 'github', 'microsoft'].includes(user.provider)) {
+      || !['password', 'google', 'github', 'microsoft', 'facebook'].includes(user.provider)) {
       return done(new Error('Invalid authenticated user in session'));
     }
     return done(null, user);

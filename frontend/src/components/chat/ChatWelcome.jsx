@@ -1,7 +1,7 @@
 import React from 'react';
 import { Bot, Search, Globe, FileCode, Cpu, ShieldCheck, Sparkles } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
-import { AVAILABLE_MODELS } from '../../constants/models';
+import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
 
 const STARTER_SUGGESTIONS = [
   {
@@ -37,7 +37,7 @@ const STARTER_SUGGESTIONS = [
 export function ChatWelcome({ onSelectSuggestion }) {
   const { selectedModel, activeTools } = useChat();
   const activeModelObj =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
+    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
 
   return (
     <div className="chat-welcome" id="chat-welcome-screen">

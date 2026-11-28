@@ -62,6 +62,47 @@ test('SQLite user repository supports password and social accounts', async () =>
   }
 });
 
+test('SQLite user repository migrates existing accounts to support Facebook', async () => {
+  const database = new Database(':memory:');
+  try {
+    database.exec(`
+      CREATE TABLE auth_users (
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL CHECK (provider IN ('password', 'google', 'github', 'microsoft')),
+        provider_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        email TEXT,
+        avatar TEXT,
+        password_hash TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (provider, provider_id)
+      );
+      CREATE UNIQUE INDEX auth_password_users_email_unique
+        ON auth_users (email) WHERE provider = 'password';
+      INSERT INTO auth_users (id, provider, provider_id, name, email)
+      VALUES ('existing-google', 'google', 'google-123', 'Existing User', 'existing@example.com');
+    `);
+
+    const users = createUserRepository(database);
+    await users.initialize();
+
+    const facebookUser = await users.upsertProviderUser('facebook', {
+      id: 'facebook-123',
+      name: 'Facebook User',
+      email: 'facebook@example.com'
+    });
+    const existingUser = database.prepare(`
+      SELECT id, provider FROM auth_users WHERE id = 'existing-google'
+    `).get();
+
+    assert.equal(facebookUser.provider, 'facebook');
+    assert.equal(existingUser.provider, 'google');
+  } finally {
+    database.close();
+  }
+});
+
 test('SQLite desktop handoffs are single-use and expire', async () => {
   const database = new Database(':memory:');
   try {

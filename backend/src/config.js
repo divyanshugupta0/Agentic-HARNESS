@@ -86,6 +86,7 @@ function loadConfig(env = process.env) {
     trustProxy: env.TRUST_PROXY === 'true',
     google: providerConfig(env, 'google', port),
     github: providerConfig(env, 'github', port),
+    facebook: providerConfig(env, 'facebook', port),
     microsoft: {
       ...providerConfig(env, 'microsoft', port),
       tenant: microsoftTenant

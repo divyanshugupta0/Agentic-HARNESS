@@ -2,7 +2,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { verifyPassword } = require('../users');
 
-const PROVIDERS = new Set(['google', 'github', 'microsoft']);
+const PROVIDERS = new Set(['google', 'github', 'microsoft', 'facebook']);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DESKTOP_TICKET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const MIN_PASSWORD_LENGTH = 10;
@@ -144,6 +144,7 @@ function createAuthRouter(passport, config, users, desktopAuth) {
   router.get('/google', start('google', { scope: ['profile', 'email'] }));
   router.get('/github', start('github', { scope: ['user:email'] }));
   router.get('/microsoft', start('microsoft', { scope: ['user.read'] }));
+  router.get('/facebook', start('facebook', { scope: ['email'] }));
 
   function callback(provider) {
     return (req, res, next) => {
@@ -192,6 +193,7 @@ function createAuthRouter(passport, config, users, desktopAuth) {
   router.get('/google/callback', callback('google'));
   router.get('/github/callback', callback('github'));
   router.get('/microsoft/callback', callback('microsoft'));
+  router.get('/facebook/callback', callback('facebook'));
 
   router.get('/user', (req, res) => {
     if (!req.isAuthenticated() || !req.user) {

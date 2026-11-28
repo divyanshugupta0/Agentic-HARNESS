@@ -95,8 +95,9 @@ npm run dev
 **Option B: Launch the Electron Desktop Application**
 From the repository root, run:
 ```bash
-npm run desktop:dev
+npm start
 ```
+`npm run desktop:dev` is also available as an explicit alias.
 
 **Option C: Run Only the Frontend**
 ```bash

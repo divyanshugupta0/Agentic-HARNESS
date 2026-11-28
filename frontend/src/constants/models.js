@@ -13,3 +13,10 @@ export function getAvailableModels() {
 export const AVAILABLE_MODELS = providerService.getAvailableModels();
 
 export const DEFAULT_MODEL_ID = null;
+export const MODEL_UNAVAILABLE = {
+  id: null,
+  name: 'No Model Configured',
+  provider: 'Configure a provider in Settings',
+  tag: 'Unavailable',
+  context: '—'
+};

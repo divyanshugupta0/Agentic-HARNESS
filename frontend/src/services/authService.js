@@ -71,7 +71,7 @@ class AuthService {
   }
 
   async startSocialSignIn(provider) {
-    if (!['google', 'github', 'microsoft'].includes(provider)) {
+    if (!['google', 'github', 'microsoft', 'facebook'].includes(provider)) {
       throw new Error('Unsupported social sign-in provider');
     }
 

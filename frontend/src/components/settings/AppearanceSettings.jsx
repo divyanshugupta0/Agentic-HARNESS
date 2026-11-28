@@ -4,7 +4,7 @@ import { APPEARANCE_THEMES, CHATGPT_THEMES, CODEX_THEMES } from '../../context/T
 import { useTheme } from '../../hooks/useTheme';
 
 const MODES = [
-  { value: 'system', label: 'System default', description: 'Follows your device', Icon: Monitor },
+  { value: 'system', label: 'System default', description: 'Uses Claude Cream by default', Icon: Monitor },
   { value: 'light', label: 'Light', description: 'Light appearance', Icon: Sun },
   { value: 'dark', label: 'Dark', description: 'Dark appearance', Icon: Moon }
 ];

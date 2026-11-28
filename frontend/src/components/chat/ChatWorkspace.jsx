@@ -1,11 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-<<<<<<< HEAD
-import { Loader2, Pause, Play, Square } from 'lucide-react';
-=======
-import { ArrowDown } from 'lucide-react';
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
+import { ArrowDown, Loader2, Pause, Play, Square } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
-import { AVAILABLE_MODELS } from '../../constants/models';
+import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
 import { ChatWelcome } from './ChatWelcome';
 import { ChatMessage } from './ChatMessage';
 import { PromptInput } from './PromptInput';
@@ -31,15 +27,12 @@ export function ChatWorkspace() {
 
   const messages = activeConversation?.messages || [];
   const isEmpty = messages.length === 0;
-<<<<<<< HEAD
   const activeModelObj =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
-=======
+    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
   const lastMsg = messages[messages.length - 1];
   const lastContent = lastMsg?.content || '';
   const lastThinking = lastMsg?.thinking || '';
   const lastStepsCount = lastMsg?.executionSteps?.length || 0;
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
 
   const scrollToBottom = (behavior = 'auto') => {
     const el = scrollContainerRef.current;
@@ -95,8 +88,7 @@ export function ChatWorkspace() {
   };
 
   return (
-<<<<<<< HEAD
-    <div className="chat-workspace" id="chat-workspace-container">
+    <div className="chat-workspace" id="chat-workspace-container" style={{ position: 'relative' }}>
       {(agentStatus === 'running' || agentStatus === 'paused') && (
         <div className="chat-live-banner" role="status" aria-live="polite">
           <div className="chat-live-banner__left">
@@ -130,15 +122,6 @@ export function ChatWorkspace() {
         </div>
       )}
 
-      <div className="chat-workspace__messages" id="chat-message-list">
-        {isEmpty ? (
-          <ChatWelcome onSelectSuggestion={handleSelectSuggestion} />
-        ) : (
-          messages.map((msg) => <ChatMessage key={msg.id} message={msg} />)
-        )}
-        <div ref={messagesEndRef} />
-=======
-    <div className="chat-workspace" id="chat-workspace-container" style={{ position: 'relative' }}>
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
@@ -153,7 +136,6 @@ export function ChatWorkspace() {
           )}
           <div ref={messagesEndRef} />
         </div>
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
       </div>
 
       {showScrollToBottom && (

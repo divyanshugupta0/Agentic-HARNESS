@@ -68,10 +68,6 @@ function readAppearance() {
   }
 }
 
-function getSystemTheme() {
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
 function getPalette(colorTheme, mode) {
   const [background, surface, elevated, border, foreground, secondary, muted] = PALETTES[colorTheme][mode];
   const selectedTheme = APPEARANCE_THEMES.find(({ id }) => id === colorTheme);
@@ -95,8 +91,7 @@ function getContrastForeground(color) {
 
 export function ThemeProvider({ children }) {
   const [appearance, setAppearance] = useState(readAppearance);
-  const [systemTheme, setSystemTheme] = useState(getSystemTheme);
-  const resolvedTheme = appearance.mode === 'system' ? systemTheme : appearance.mode;
+  const resolvedTheme = appearance.mode === 'dark' ? 'dark' : 'light';
 
   const updateAppearance = (key, value) => {
     setAppearance((current) => ({ ...current, [key]: value }));
@@ -116,18 +111,6 @@ export function ThemeProvider({ children }) {
   const setForeground = (foreground) => updateAppearance('foreground', foreground);
   const resetAppearance = () => setAppearance({ mode: 'system', colorTheme: 'default', accent: '', background: '', foreground: '' });
   const restoreDefaultTheme = () => setAppearance((current) => ({ ...current, colorTheme: 'default', accent: '', background: '', foreground: '' }));
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
-    if (!mediaQuery) return undefined;
-    const handleChange = (event) => setSystemTheme(event.matches ? 'dark' : 'light');
-    if (mediaQuery.addEventListener) {
-      mediaQuery.addEventListener('change', handleChange);
-      return () => mediaQuery.removeEventListener('change', handleChange);
-    }
-    mediaQuery.addListener(handleChange);
-    return () => mediaQuery.removeListener(handleChange);
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement;

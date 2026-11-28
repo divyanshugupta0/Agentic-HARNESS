@@ -42,10 +42,10 @@ function createUserRepository(database) {
 
   return {
     async initialize() {
-      database.exec(`
+      const createUsersTable = `
         CREATE TABLE IF NOT EXISTS auth_users (
           id TEXT PRIMARY KEY,
-          provider TEXT NOT NULL CHECK (provider IN ('password', 'google', 'github', 'microsoft')),
+          provider TEXT NOT NULL CHECK (provider IN ('password', 'google', 'github', 'microsoft', 'facebook')),
           provider_id TEXT NOT NULL,
           name TEXT NOT NULL,
           email TEXT,
@@ -55,6 +55,27 @@ function createUserRepository(database) {
           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
           UNIQUE (provider, provider_id)
         );
+      `;
+      const existingSchema = database.prepare(`
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'auth_users'
+      `).get();
+
+      if (existingSchema && !existingSchema.sql.includes("'facebook'")) {
+        database.transaction(() => {
+          database.exec('ALTER TABLE auth_users RENAME TO auth_users_legacy');
+          database.exec(createUsersTable);
+          database.exec(`
+            INSERT INTO auth_users (id, provider, provider_id, name, email, avatar, password_hash, created_at, updated_at)
+            SELECT id, provider, provider_id, name, email, avatar, password_hash, created_at, updated_at
+            FROM auth_users_legacy
+          `);
+          database.exec('DROP TABLE auth_users_legacy');
+        })();
+      } else {
+        database.exec(createUsersTable);
+      }
+
+      database.exec(`
         CREATE UNIQUE INDEX IF NOT EXISTS auth_password_users_email_unique
           ON auth_users (email) WHERE provider = 'password';
       `);
@@ -98,7 +119,7 @@ function createUserRepository(database) {
     },
 
     async upsertProviderUser(provider, profile) {
-      if (!['google', 'github', 'microsoft'].includes(provider)) {
+      if (!['google', 'github', 'microsoft', 'facebook'].includes(provider)) {
         throw new Error('Unsupported social sign-in provider');
       }
       const providerId = String(profile.id);

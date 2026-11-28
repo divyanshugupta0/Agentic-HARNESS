@@ -38,6 +38,7 @@ export function Sidebar() {
     setCurrentTab,
     isSidebarCollapsed,
     isMobileSidebarOpen,
+    toggleSidebar,
     closeMobileSidebar
   } = useWorkspace();
   const {
@@ -231,7 +232,13 @@ export function Sidebar() {
         <button
           type="button"
           className="btn-icon sidebar__mobile-close"
-          onClick={closeMobileSidebar}
+          onClick={() => {
+            if (isMobileSidebarOpen) {
+              closeMobileSidebar();
+            } else {
+              toggleSidebar();
+            }
+          }}
           aria-label="Close sidebar"
         >
           <X size={17} />

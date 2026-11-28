@@ -1,4 +1,4 @@
-const SUPPORTED_PROVIDERS = new Set(['google', 'github', 'microsoft']);
+const SUPPORTED_PROVIDERS = new Set(['google', 'github', 'microsoft', 'facebook']);
 
 function createSocialLoginHandler({
   apiUrl,

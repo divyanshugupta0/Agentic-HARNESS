@@ -51,7 +51,10 @@ function createApp({ config, passport, sessionStore, users, desktopAuth }) {
 
   app.use((error, _req, res, _next) => {
     console.error('Authentication request failed:', error);
-    res.status(500).json({ error: 'Authentication request failed' });
+    const message = !config.isProduction && error instanceof Error && error.message
+      ? error.message
+      : 'Authentication request failed';
+    res.status(500).json({ error: message });
   });
 
   return app;

@@ -140,7 +140,7 @@ node -c src/main/preload.js
 
 # 3. Test running the application
 cd ..
-npm run dev
+npm start
 ```
 
 Use descriptive conventional commit messages:

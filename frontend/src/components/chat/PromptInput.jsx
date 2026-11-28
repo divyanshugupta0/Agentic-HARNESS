@@ -1,17 +1,11 @@
-<<<<<<< HEAD
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Wrench, Square, Pause, Play, Check, Sparkles, X } from 'lucide-react';
-=======
-import React, { useState, useRef, useEffect } from 'react';
-import { ArrowUp, Paperclip, Wrench, Square, Pause, Play, Check, Mic, FileText } from 'lucide-react';
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
+import { ArrowUp, Paperclip, Wrench, Square, Pause, Play, Check, Sparkles, Mic, FileText } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { BUILTIN_TOOLS } from '../../constants/tools';
-import { AVAILABLE_MODELS } from '../../constants/models';
+import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
 
 export function PromptInput({ inputRef, value, onChange, onSubmit }) {
-<<<<<<< HEAD
   const {
     agentStatus,
     stopAgent,
@@ -21,10 +15,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
     toggleTool,
     selectedModel
   } = useChat();
-=======
-  const { agentStatus, stopAgent, pauseAgent, resumeAgent, activeTools, toggleTool } = useChat();
   const { openLiveAudio } = useWorkspace();
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
   const [isToolsPopoverOpen, setIsToolsPopoverOpen] = useState(false);
   const [fileAttachments, setFileAttachments] = useState([]);
   const [imageAttachments, setImageAttachments] = useState([]);
@@ -34,7 +25,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   const isRunning = agentStatus === 'running';
   const isPaused = agentStatus === 'paused';
   const activeModelObj =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
+    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
 
   useEffect(() => {
     if (!isToolsPopoverOpen) return undefined;
@@ -187,33 +178,6 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   return (
     <div className="prompt-composer" id="chat-prompt-composer">
       <div className="prompt-composer__box">
-<<<<<<< HEAD
-        {attachmentName && (
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '4px 10px',
-              backgroundColor: 'var(--bg-tertiary)',
-              border: '1px solid var(--border-default)',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '12px',
-              color: 'var(--accent-color, var(--accent-cyan))',
-              alignSelf: 'flex-start'
-            }}
-          >
-            <Paperclip size={12} />
-            <span>{attachmentName}</span>
-            <button
-              type="button"
-              onClick={() => setAttachmentName(null)}
-              style={{ marginLeft: '2px', display: 'inline-flex', color: 'var(--text-muted)' }}
-              aria-label="Remove attachment"
-            >
-              <X size={12} />
-            </button>
-=======
         {imageAttachments.length > 0 && (
           <div className="prompt-composer__images-bar">
             {imageAttachments.map((img) => (
@@ -261,7 +225,6 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                 </button>
               </div>
             ))}
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
           </div>
         )}
 
@@ -333,12 +296,8 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                     position: 'absolute',
                     bottom: 'calc(100% + 8px)',
                     left: 0,
-<<<<<<< HEAD
-                    width: '280px',
-=======
                     width: '295px',
                     maxHeight: 'min(360px, 55vh)',
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
                     backgroundColor: 'var(--bg-secondary)',
                     border: '1px solid var(--border-default)',
                     borderRadius: 'var(--radius-lg)',
@@ -352,57 +311,6 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                 >
                   <div
                     style={{
-<<<<<<< HEAD
-                      fontSize: '10.5px',
-                      fontWeight: 600,
-                      color: 'var(--text-muted)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em',
-                      padding: '4px 6px'
-                    }}
-                  >
-                    Allowlisted Agent Tools
-                  </div>
-                  {BUILTIN_TOOLS.map((tool) => {
-                    const isSelected = activeTools.includes(tool.id);
-                    return (
-                      <button
-                        key={tool.id}
-                        type="button"
-                        onClick={() => toggleTool(tool.id)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '10px',
-                          padding: '8px 10px',
-                          borderRadius: 'var(--radius-md)',
-                          backgroundColor: isSelected ? 'var(--bg-tertiary)' : 'transparent',
-                          border: isSelected ? '1px solid var(--border-default)' : '1px solid transparent',
-                          cursor: 'pointer',
-                          fontSize: '12px',
-                          textAlign: 'left',
-                          width: '100%'
-                        }}
-                      >
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                          <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
-                            {tool.name}
-                          </span>
-                          <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', lineHeight: 1.35 }}>
-                            {tool.description}
-                          </span>
-                        </div>
-                        {isSelected && (
-                          <Check
-                            size={14}
-                            style={{ color: 'var(--accent-color, var(--accent-cyan))', flexShrink: 0 }}
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-=======
                       fontSize: '11px',
                       fontWeight: 600,
                       color: 'var(--text-muted)',
@@ -429,8 +337,9 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                     {BUILTIN_TOOLS.map((tool) => {
                       const isSelected = activeTools.includes(tool.id);
                       return (
-                        <div
+                        <button
                           key={tool.id}
+                          type="button"
                           onClick={() => toggleTool(tool.id)}
                           style={{
                             display: 'flex',
@@ -440,8 +349,11 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                             padding: '7px 8px',
                             borderRadius: 'var(--radius-md)',
                             backgroundColor: isSelected ? 'var(--bg-tertiary)' : 'transparent',
+                            border: isSelected ? '1px solid var(--border-default)' : '1px solid transparent',
                             cursor: 'pointer',
-                            fontSize: '12px'
+                            fontSize: '12px',
+                            textAlign: 'left',
+                            width: '100%'
                           }}
                         >
                           <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -451,11 +363,10 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                             </span>
                           </div>
                           {isSelected && <Check size={14} color="var(--accent-cyan)" style={{ flexShrink: 0 }} />}
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
                 </div>
               )}
             </div>

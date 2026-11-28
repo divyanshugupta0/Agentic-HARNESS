@@ -19,7 +19,7 @@ import {
 import { useChat } from '../../hooks/useChat';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { TABS } from '../../constants/navigation';
-import { AVAILABLE_MODELS } from '../../constants/models';
+import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
 import { BUILTIN_TOOLS } from '../../constants/tools';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
@@ -47,7 +47,7 @@ export function OrchestrationView() {
   const targetConversation = activeConversation || conversations[0] || null;
 
   const activeModelObj =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
+    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
 
   const latestAssistantMsg = useMemo(() => {
     const msgs = targetConversation?.messages || [];

@@ -25,7 +25,7 @@ import { useChat } from '../../hooks/useChat';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useAuth } from '../../hooks/useAuth';
 import { TABS } from '../../constants/navigation';
-import { AVAILABLE_MODELS } from '../../constants/models';
+import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
 import { BUILTIN_TOOLS } from '../../constants/tools';
 import { pluginService } from '../../services/pluginService';
 import { formatClockTime } from '../../utils/formatDate';
@@ -58,7 +58,7 @@ export function DashboardView() {
   const [quickGoal, setQuickGoal] = useState('');
 
   const activeModelObj =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
+    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
 
   const plugins = useMemo(() => pluginService.getPlugins(), []);
   const enabledPluginsCount = plugins.filter((p) => p.installed && p.enabled).length;

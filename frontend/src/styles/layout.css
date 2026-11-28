@@ -426,6 +426,7 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 0 1 auto;
 }
 
 .header__mobile-menu-btn {
@@ -449,6 +450,8 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
+  max-width: 240px;
   padding: 5px 11px;
   background-color: var(--bg-tertiary);
   border: 1px solid var(--border-default);
@@ -459,6 +462,12 @@
   cursor: pointer;
   transition: all var(--transition-fast);
   white-space: nowrap;
+}
+
+.header__model-badge span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header__model-badge svg:first-child {
@@ -473,17 +482,34 @@
 .header__tabs {
   display: flex;
   align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
   background-color: var(--bg-secondary);
   padding: 3px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   gap: 2px;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--text-muted) var(--bg-tertiary);
 }
 
 .header__tabs::-webkit-scrollbar {
-  display: none;
+  height: 7px;
+}
+
+.header__tabs::-webkit-scrollbar-track {
+  background-color: var(--bg-tertiary);
+  border-radius: var(--radius-full);
+}
+
+.header__tabs::-webkit-scrollbar-thumb {
+  background-color: var(--text-muted);
+  border-radius: var(--radius-full);
+}
+
+.header__tabs::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-secondary);
 }
 
 .header__tab-btn {
@@ -519,6 +545,7 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .header__status-pill {
