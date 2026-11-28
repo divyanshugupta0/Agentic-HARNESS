@@ -3,8 +3,14 @@
   "version": "1.0.0",
   "description": "Agentic Harness — Autonomous Local AI Agent Platform",
   "scripts": {
+<<<<<<< HEAD
     "dev": "node scripts/web-dev.js",
     "start": "npm run desktop:dev",
+=======
+    "dev": "node scripts/updater-dev.js",
+    "web:dev": "node scripts/web-dev.js",
+    "start": "node scripts/web-dev.js",
+>>>>>>> c908d13 (added the version updater frontend)
     "desktop:dev": "npm --prefix agentic-harness run dev",
     "build": "npm --prefix agentic-harness run build",
     "frontend:dev": "npm --prefix frontend run dev",
