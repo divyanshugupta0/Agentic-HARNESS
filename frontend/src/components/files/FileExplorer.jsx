@@ -91,7 +91,6 @@ export function FileExplorer() {
 
       {/* File Tree */}
       <div className="files-workspace__tree">
-<<<<<<< HEAD
         {files.length === 0 ? (
           <div className="empty-state-box" style={{ padding: '24px 12px', marginTop: '8px' }}>
             <div className="empty-state-box__title" style={{ fontSize: '13px' }}>No workspace files</div>
@@ -100,59 +99,36 @@ export function FileExplorer() {
             </p>
           </div>
         ) : (
-          files.map((file) => {
-            const isActive = activeFile?.id === file.id;
-            return (
-              <div
-                key={file.id}
-                className={`files-workspace__tree-item ${isActive ? 'files-workspace__tree-item--active' : ''}`}
-                onClick={() => openFile(file.id)}
-=======
-        {files
-          .filter((f) => !fileFilter.trim() || f.name.toLowerCase().includes(fileFilter.trim().toLowerCase()))
-          .map((file) => {
-          const isActive = activeFile?.id === file.id;
-          return (
-            <div
-              key={file.id}
-              className={`files-workspace__tree-item ${isActive ? 'files-workspace__tree-item--active' : ''}`}
-              onClick={() => openFile(file.id)}
-            >
-              {getFileIcon(file.type)}
-              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {file.name}
-              </span>
-              <button
-                type="button"
-                className="btn-icon"
-                style={{ width: '20px', height: '20px' }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  deleteFile(file.id);
-                }}
-                title="Delete File"
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
-              >
-                {getFileIcon(file.type)}
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {file.name}
-                </span>
-                {file.isDirty && <span className="files-workspace__dirty-badge" title="Unsaved changes" />}
-                <button
-                  type="button"
-                  className="btn-icon"
-                  style={{ width: '22px', height: '22px' }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    deleteFile(file.id);
-                  }}
-                  title="Delete File"
+          files
+            .filter((f) => !fileFilter.trim() || f.name.toLowerCase().includes(fileFilter.trim().toLowerCase()))
+            .map((file) => {
+              const isActive = activeFile?.id === file.id;
+              return (
+                <div
+                  key={file.id}
+                  className={`files-workspace__tree-item ${isActive ? 'files-workspace__tree-item--active' : ''}`}
+                  onClick={() => openFile(file.id)}
                 >
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            );
-          })
+                  {getFileIcon(file.type)}
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {file.name}
+                  </span>
+                  {file.isDirty && <span className="files-workspace__dirty-badge" title="Unsaved changes" />}
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: '22px', height: '22px' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteFile(file.id);
+                    }}
+                    title="Delete File"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              );
+            })
         )}
       </div>
 

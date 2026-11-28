@@ -876,24 +876,6 @@
 }
 
 .chat-message--assistant .chat-message__bubble {
-<<<<<<< HEAD
-  background: var(--surface-card);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  border-top-left-radius: var(--radius-xs);
-  box-shadow: var(--shadow-sm);
-}
-
-.chat-message--user .chat-message__bubble {
-  background: linear-gradient(
-    135deg,
-    var(--accent-color, var(--accent-blue)),
-    color-mix(in srgb, var(--accent-color, var(--accent-blue)) 76%, #7c3aed)
-  );
-  color: var(--accent-foreground, #ffffff);
-  border-top-right-radius: var(--radius-xs);
-  box-shadow: var(--shadow-sm);
-=======
   background: transparent;
   border: none;
   padding: 2px 0;
@@ -999,7 +981,7 @@
 
 .chat-message__typing-dot:nth-child(3) {
   animation-delay: 0.36s;
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
+}
 }
 
 /* Thinking & Reasoning Collapse (DeepSeek / Claude style) */

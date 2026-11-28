@@ -19,7 +19,7 @@ import {
 import { useChat } from '../../hooks/useChat';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { TABS } from '../../constants/navigation';
-import { AVAILABLE_MODELS } from '../../constants/models';
+import { getAvailableModels } from '../../constants/models';
 import { BUILTIN_TOOLS } from '../../constants/tools';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
@@ -46,8 +46,14 @@ export function OrchestrationView() {
   const [selectedStageId, setSelectedStageId] = useState('supervisor');
   const targetConversation = activeConversation || conversations[0] || null;
 
+  const availableModels = getAvailableModels();
   const activeModelObj =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
+    availableModels.find((m) => m.id === selectedModel) ||
+    availableModels[0] || {
+      id: 'unconfigured',
+      name: 'No Model Configured',
+      tag: 'Unconfigured'
+    };
 
   const latestAssistantMsg = useMemo(() => {
     const msgs = targetConversation?.messages || [];

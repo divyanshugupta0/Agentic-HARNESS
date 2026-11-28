@@ -8,11 +8,8 @@ const WorkspaceContext = createContext(null);
 export function WorkspaceProvider({ children }) {
   const [currentTab, setCurrentTab] = useState(TABS.DASHBOARD);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-<<<<<<< HEAD
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-=======
   const [isLiveAudioOpen, setIsLiveAudioOpen] = useState(false);
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
   const [files, setFiles] = useState(() => fileService.getFiles());
   const [projectRoot, setProjectRoot] = useState(() => fileService.getProjectRoot());
   const [openFileTabs, setOpenFileTabs] = useState(() => fileService.getOpenFileTabs());
@@ -23,7 +20,6 @@ export function WorkspaceProvider({ children }) {
     setIsSidebarCollapsed((prev) => !prev);
   };
 
-<<<<<<< HEAD
   const toggleMobileSidebar = () => {
     setIsMobileSidebarOpen((prev) => !prev);
   };
@@ -31,10 +27,9 @@ export function WorkspaceProvider({ children }) {
   const closeMobileSidebar = () => {
     setIsMobileSidebarOpen(false);
   };
-=======
+
   const openLiveAudio = () => setIsLiveAudioOpen(true);
   const closeLiveAudio = () => setIsLiveAudioOpen(false);
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
 
   const openFile = (id) => {
     const file = fileService.openFile(id);
@@ -151,16 +146,13 @@ export function WorkspaceProvider({ children }) {
         setCurrentTab,
         isSidebarCollapsed,
         toggleSidebar,
-<<<<<<< HEAD
         isMobileSidebarOpen,
         toggleMobileSidebar,
         closeMobileSidebar,
-=======
         isLiveAudioOpen,
         setIsLiveAudioOpen,
         openLiveAudio,
         closeLiveAudio,
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
         files,
         projectRoot,
         openFileTabs,
@@ -187,4 +179,3 @@ export function useWorkspace() {
   }
   return context;
 }
-

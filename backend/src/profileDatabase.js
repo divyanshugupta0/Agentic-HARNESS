@@ -1,10 +1,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const Database = require('better-sqlite3');
+const { openDatabase } = require('./sqliteDatabase');
 
 function createProfileDatabase(databasePath = path.resolve(__dirname, '..', 'database', 'app.db')) {
   fs.mkdirSync(path.dirname(databasePath), { recursive: true });
-  const database = new Database(databasePath);
+  const database = openDatabase(databasePath);
   database.pragma('journal_mode = WAL');
   database.pragma('foreign_keys = ON');
   database.exec(`

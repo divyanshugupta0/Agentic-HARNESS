@@ -13,21 +13,14 @@ import {
   Sparkles,
   PanelLeftClose,
   PanelLeft,
-<<<<<<< HEAD
   Menu,
-  Settings,
   Pause,
   Play,
   Square,
-  Check
-=======
-  Circle,
-  Settings,
   Monitor,
   ShieldCheck,
   Mic,
   Cpu
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
 } from 'lucide-react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useChat } from '../../hooks/useChat';
@@ -45,13 +38,13 @@ const TAB_TITLES = {
 };
 
 export function Header() {
-<<<<<<< HEAD
   const {
     currentTab,
     setCurrentTab,
     isSidebarCollapsed,
     toggleSidebar,
-    toggleMobileSidebar
+    toggleMobileSidebar,
+    openLiveAudio
   } = useWorkspace();
   const {
     selectedModel,
@@ -61,10 +54,6 @@ export function Header() {
     resumeAgent,
     stopAgent
   } = useChat();
-=======
-  const { currentTab, setCurrentTab, isSidebarCollapsed, toggleSidebar, openLiveAudio } = useWorkspace();
-  const { selectedModel, setSelectedModel, agentStatus } = useChat();
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
   const [isModelModalOpen, setIsModelModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState(() => providerService.getAvailableModels());
@@ -72,10 +61,6 @@ export function Header() {
   const [activeProviderId, setActiveProviderId] = useState(null);
   const [modelSearch, setModelSearch] = useState('');
 
-<<<<<<< HEAD
-  const activeModelObj =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
-=======
   useEffect(() => {
     return providerService.subscribe(() => {
       setAvailableModels(providerService.getAvailableModels());
@@ -91,7 +76,6 @@ export function Header() {
     setActiveProviderId(null);
     setModelSearch('');
   };
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
 
   const getStatusColor = () => {
     if (agentStatus === 'running') return 'var(--accent-cyan)';
@@ -138,13 +122,8 @@ export function Header() {
           id="header-model-selector"
         >
           <Sparkles size={13} />
-<<<<<<< HEAD
-          <span>{activeModelObj.name}</span>
-          <ChevronDown size={12} style={{ color: 'var(--text-muted)' }} />
-=======
           <span>{activeModelObj ? activeModelObj.name : 'No Model Configured'}</span>
           <ChevronDown size={12} />
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
         </button>
       </div>
 
@@ -223,9 +202,8 @@ export function Header() {
         </button>
       </nav>
 
-<<<<<<< HEAD
-      {/* Right Section: Runtime Controls, Settings & Agent Status */}
-      <div className="header__right">
+      {/* Right Section: Runtime Controls, Live Audio & Agent Status Pill */}
+      <div className="header__right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {(agentStatus === 'running' || agentStatus === 'paused') && (
           <div className="header__runtime-controls">
             <button
@@ -249,6 +227,31 @@ export function Header() {
           </div>
         )}
 
+        {/* Live Audio Button */}
+        {openLiveAudio && (
+          <button
+            type="button"
+            onClick={openLiveAudio}
+            title="Launch Live Audio Mode"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 12px',
+              borderRadius: 'var(--radius-full)',
+              background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(168, 85, 247, 0.25))',
+              border: '1px solid var(--accent-cyan)',
+              color: 'var(--text-primary)',
+              fontSize: '11px',
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            <Mic size={13} color="var(--accent-cyan)" />
+            <span>Live Audio</span>
+          </button>
+        )}
+
         <div
           className="header__status-pill"
           id="agent-status-indicator"
@@ -262,44 +265,6 @@ export function Header() {
             {agentStatus}
           </span>
         </div>
-=======
-      {/* Right Section: PersonaPlex Live Audio, Settings & Agent Status Pill */}
-      <div className="header__right" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-        {/* Live Audio Button */}
-        <button
-          type="button"
-          onClick={openLiveAudio}
-          title="Launch Live Audio Mode (Gemini & ChatGPT style Liquid Orb)"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '5px 12px',
-            borderRadius: 'var(--radius-full)',
-            background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(168, 85, 247, 0.25))',
-            border: '1px solid var(--accent-cyan)',
-            color: 'var(--text-primary)',
-            fontSize: '11px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            boxShadow: '0 0 12px rgba(56, 189, 248, 0.2)'
-          }}
-        >
-          <Mic size={13} color="var(--accent-cyan)" />
-          <span>Live Audio</span>
-        </button>
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
-
-        <button
-          type="button"
-          className="btn-icon"
-          onClick={() => setIsSettingsModalOpen(true)}
-          title="Settings"
-          aria-label="Settings"
-          id="settings-btn"
-        >
-          <Settings size={17} />
-        </button>
       </div>
 
       <SettingsModal
@@ -311,56 +276,6 @@ export function Header() {
       {/* Model Selection Modal */}
       <Modal
         isOpen={isModelModalOpen}
-<<<<<<< HEAD
-        onClose={() => setIsModelModalOpen(false)}
-        title="Select Foundation Model"
-        id="model-selector-modal"
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {AVAILABLE_MODELS.map((model) => {
-            const isSelected = selectedModel === model.id;
-            return (
-              <button
-                key={model.id}
-                type="button"
-                onClick={() => {
-                  setSelectedModel(model.id);
-                  setIsModelModalOpen(false);
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '13px 15px',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: isSelected
-                    ? 'color-mix(in srgb, var(--accent-color, #3b82f6) 10%, var(--bg-tertiary))'
-                    : 'var(--bg-primary)',
-                  border: isSelected
-                    ? '1px solid var(--accent-color, var(--accent-indigo))'
-                    : '1px solid var(--border-subtle)',
-                  cursor: 'pointer',
-                  transition: 'all var(--transition-fast)',
-                  textAlign: 'left',
-                  width: '100%'
-                }}
-              >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                  <span style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--text-primary)' }}>
-                    {model.name}
-                  </span>
-                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    {model.provider} · Context window: {model.context}
-                  </span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span className="mono-chip">{model.tag}</span>
-                  {isSelected && <Check size={15} style={{ color: 'var(--accent-color, var(--accent-cyan))' }} />}
-                </div>
-              </button>
-            );
-          })}
-=======
         onClose={closeModelModal}
         title={selectedProvider ? selectedProvider.name : 'Select AI Agent Foundation Model'}
         id="model-selector-modal"
@@ -491,7 +406,6 @@ export function Header() {
               </div>
             </div>
           )}
->>>>>>> 2b20bd65ef68d25a0243eaccf8ab5e251a197607
         </div>
       </Modal>
     </header>

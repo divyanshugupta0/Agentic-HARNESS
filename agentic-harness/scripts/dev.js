@@ -19,6 +19,7 @@ if (fs.existsSync(frontendDir)) {
 }
 
 // 2. Start Electron
+const authPort = Number(process.env.PORT || 3001);
 let electronBinary;
 try {
   electronBinary = require('electron');

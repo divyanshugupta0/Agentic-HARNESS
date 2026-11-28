@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const Database = require('better-sqlite3');
+const { openDatabase } = require('../src/sqliteDatabase');
 const { loadConfig } = require('../src/config');
 const { createDesktopAuthStore } = require('../src/desktopAuth');
 const { SQLiteSessionStore } = require('../src/sqliteSessionStore');
@@ -24,7 +24,7 @@ test('auth config defaults to SQLite without requiring MongoDB', () => {
 });
 
 test('SQLite user repository supports password and social accounts', async () => {
-  const database = new Database(':memory:');
+  const database = openDatabase(':memory:');
   try {
     const users = createUserRepository(database);
     await users.initialize();
@@ -63,7 +63,7 @@ test('SQLite user repository supports password and social accounts', async () =>
 });
 
 test('SQLite desktop handoffs are single-use and expire', async () => {
-  const database = new Database(':memory:');
+  const database = openDatabase(':memory:');
   try {
     const desktopAuth = createDesktopAuthStore(database);
     await desktopAuth.initialize();
@@ -82,7 +82,7 @@ test('SQLite desktop handoffs are single-use and expire', async () => {
 });
 
 test('SQLite session store reads and destroys persisted sessions', async () => {
-  const database = new Database(':memory:');
+  const database = openDatabase(':memory:');
   try {
     const store = new SQLiteSessionStore(database);
     const sessionData = {
