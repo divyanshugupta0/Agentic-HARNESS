@@ -6,7 +6,7 @@ import { api } from '../services/api';
 const WorkspaceContext = createContext(null);
 
 export function WorkspaceProvider({ children }) {
-  const [currentTab, setCurrentTab] = useState(TABS.DASHBOARD);
+  const [currentTab, setCurrentTab] = useState(TABS.CHAT);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isLiveAudioOpen, setIsLiveAudioOpen] = useState(false);

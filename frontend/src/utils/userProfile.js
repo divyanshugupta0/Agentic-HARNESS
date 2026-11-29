@@ -1,3 +1,16 @@
+const SOCIAL_AUTH_PROVIDERS = new Set(['facebook', 'github', 'google', 'microsoft']);
+
+export function getAuthProviderLabel(user) {
+  const provider = user?.authProvider || user?.provider || user?.role;
+  const normalizedProvider = typeof provider === 'string'
+    ? provider.toLowerCase().replace(/\.com$/, '')
+    : '';
+
+  return SOCIAL_AUTH_PROVIDERS.has(normalizedProvider)
+    ? normalizedProvider
+    : user?.role || 'Operator';
+}
+
 export function mapFirebaseUser(firebaseUser, profile, signedInProviderId) {
   const providerProfile = firebaseUser.providerData?.find(
     (provider) => provider.providerId !== 'firebase'

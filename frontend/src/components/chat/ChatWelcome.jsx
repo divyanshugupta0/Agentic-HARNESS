@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bot, Search, Globe, FileCode, Cpu, ShieldCheck, Sparkles } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
+import { useAuth } from '../../hooks/useAuth';
 import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
 
 const STARTER_SUGGESTIONS = [
@@ -36,6 +37,7 @@ const STARTER_SUGGESTIONS = [
 
 export function ChatWelcome({ onSelectSuggestion }) {
   const { selectedModel, activeTools } = useChat();
+  const { user, isAuthenticated } = useAuth();
   const activeModelObj =
     AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
 
@@ -55,7 +57,9 @@ export function ChatWelcome({ onSelectSuggestion }) {
             {activeTools.length} tools armed
           </span>
         </div>
-        <h1 className="chat-welcome__title">Agent Workspace</h1>
+        <h1 className="chat-welcome__title">
+          {isAuthenticated && user?.name ? `Welcome back, ${user.name}` : 'Agent Workspace'}
+        </h1>
         <p className="chat-welcome__subtitle">
           Local-first autonomous runtime for reasoning, code analysis, and sandboxed tool execution.
           Describe your mission below or start from a template.

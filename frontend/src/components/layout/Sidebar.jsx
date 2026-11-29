@@ -11,7 +11,6 @@ import {
   LogOut,
   Settings,
   Bot,
-  LayoutDashboard,
   GitBranch,
   FolderOpen,
   LayoutGrid
@@ -21,11 +20,11 @@ import { useChat } from '../../hooks/useChat';
 import { useAuth } from '../../hooks/useAuth';
 import { TABS } from '../../constants/navigation';
 import { groupConversationsByDate } from '../../utils/formatDate';
+import { getAuthProviderLabel } from '../../utils/userProfile';
 import { Modal } from '../common/Modal';
 import { SettingsModal } from '../settings/SettingsModal';
 
 const PRIMARY_NAV = [
-  { id: TABS.DASHBOARD, label: 'Dashboard', icon: LayoutDashboard },
   { id: TABS.CHAT, label: 'Agent Workspace', icon: MessageSquare },
   { id: TABS.ORCHESTRATION, label: 'Orchestration', icon: GitBranch },
   { id: TABS.FILES, label: 'Workspace Files', icon: FolderOpen },
@@ -52,6 +51,10 @@ export function Sidebar() {
     setSearchQuery
   } = useChat();
   const { user, isAuthenticated, signOut, openSignInModal } = useAuth();
+
+  useEffect(() => {
+    if (isAuthenticated) setCurrentTab(TABS.CHAT);
+  }, [isAuthenticated, setCurrentTab]);
 
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -341,7 +344,7 @@ export function Sidebar() {
               <>
                 <div className="sidebar__profile-info">
                   <span className="sidebar__username">{user.name}</span>
-                  <span className="sidebar__user-status">{user.role || 'Operator'}</span>
+                  <span className="sidebar__user-status">{getAuthProviderLabel(user)}</span>
                 </div>
                 <div style={{ display: 'flex', gap: '2px' }}>
                   <button

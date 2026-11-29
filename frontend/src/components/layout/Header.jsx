@@ -3,7 +3,6 @@ import {
   MessageSquare,
   Folder,
   LayoutGrid,
-  LayoutDashboard,
   GitBranch,
   ChevronDown,
   ChevronRight,
@@ -120,16 +119,6 @@ export function Header() {
         id="header-navigation-tabs"
         aria-label="Primary workspace views. Scroll horizontally for more options."
       >
-        <button
-          type="button"
-          id="tab-dashboard"
-          className={`header__tab-btn ${currentTab === TABS.DASHBOARD ? 'header__tab-btn--active' : ''}`}
-          onClick={() => setCurrentTab(TABS.DASHBOARD)}
-        >
-          <LayoutDashboard size={14} />
-          <span>Dashboard</span>
-        </button>
-
         <button
           type="button"
           id="tab-chat"

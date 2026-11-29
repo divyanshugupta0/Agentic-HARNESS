@@ -2,7 +2,6 @@ import React from 'react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { TABS } from '../../constants/navigation';
 import { Header } from './Header';
-import { DashboardView } from '../dashboard/DashboardView';
 import { ChatWorkspace } from '../chat/ChatWorkspace';
 import { OrchestrationView } from '../orchestration/OrchestrationView';
 import { FilesWorkspace } from '../files/FilesWorkspace';
@@ -19,7 +18,6 @@ export function MainWorkspace() {
     <main className="main-workspace" id="main-workspace">
       <Header />
       <div className="main-workspace__content">
-        {currentTab === TABS.DASHBOARD && <DashboardView />}
         {currentTab === TABS.CHAT && <ChatWorkspace />}
         {currentTab === TABS.ORCHESTRATION && <OrchestrationView />}
         {currentTab === TABS.FILES && <FilesWorkspace />}

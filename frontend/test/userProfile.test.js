@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mapFirebaseUser } from '../src/utils/userProfile.js';
+import { getAuthProviderLabel, mapFirebaseUser } from '../src/utils/userProfile.js';
+
+test('shows the social sign-in provider as a lowercase label', () => {
+  for (const provider of ['google', 'microsoft', 'facebook', 'github']) {
+    assert.equal(getAuthProviderLabel({ provider }), provider);
+    assert.equal(getAuthProviderLabel({ authProvider: `${provider}.com` }), provider);
+  }
+});
+
+test('keeps the existing role label when the user has no social provider', () => {
+  assert.equal(getAuthProviderLabel({ role: 'Operator' }), 'Operator');
+});
 
 test('uses the current provider profile before stale backend values', () => {
   const user = mapFirebaseUser({
