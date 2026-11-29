@@ -11,13 +11,21 @@ function createWindow() {
   // Completely remove the default application menu bar (File, Edit, View, Window, Help)
   Menu.setApplicationMenu(null);
 
+  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  const updaterIconPath = path.resolve(
+    __dirname,
+    '../../../version updater frontend/public/assets/branding/version-updater-icon.png'
+  );
+  const windowIcon = devServerUrl && fs.existsSync(updaterIconPath) ? updaterIconPath : undefined;
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
     minWidth: 900,
     minHeight: 650,
-    backgroundColor: '#0a0d14',
-    title: 'Agentic Harness',
+    backgroundColor: devServerUrl ? '#F5F7FC' : '#0a0d14',
+    title: devServerUrl ? 'Agentic Harness · Version Updater' : 'Agentic Harness',
+    ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true, // Hide menu bar
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -44,7 +52,6 @@ function createWindow() {
   });
 
   // Resolve frontend build path: check dev server, workspace frontend/dist, packaged dist, or fallback
-  const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   const workspaceDist = path.resolve(__dirname, '../../../frontend/dist/index.html');
   const packagedDist = path.resolve(__dirname, '../../frontend/dist/index.html');
   const fallbackRenderer = path.resolve(__dirname, '../renderer/index.html');

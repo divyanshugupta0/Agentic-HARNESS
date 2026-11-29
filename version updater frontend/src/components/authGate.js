@@ -3,20 +3,18 @@ export function renderAuthGateMarkup() {
     <div id="authGate" class="auth-gate-wrapper">
       <div class="auth-ambient-bg" aria-hidden="true">
         <div class="ambient-grid-pattern"></div>
-        <div class="ambient-orb orb-navy"></div>
-        <div class="ambient-orb orb-crimson"></div>
+        <div class="ambient-orb orb-blue"></div>
+        <div class="ambient-orb orb-teal"></div>
       </div>
 
       <div class="auth-gate-card">
         <div class="auth-brand-badge">
-          <div class="auth-logo-frame">
-            <img src="/assets/logo.svg" alt="Agentic-HARNESS Logo" />
-          </div>
-          <div>
-            <span class="eyebrow">Release &amp; Update Hub</span>
-            <h1 class="auth-title">Agentic Harness</h1>
-            <p class="auth-subtitle">Sign in to access the Release &amp; Update Orchestrator</p>
-          </div>
+          <img
+            src="/assets/branding/version-updater-logo.svg"
+            alt="Agentic Harness Version Updater"
+            class="auth-brand-logo"
+          />
+          <p class="auth-subtitle">Sign in to access the Release &amp; Update Orchestrator</p>
         </div>
 
         <form id="authLoginForm" novalidate>
@@ -38,7 +36,7 @@ export function renderAuthGateMarkup() {
                 <a
                   href="#"
                   id="toggleGatePassword"
-                  style="color: var(--accent-cyan); text-decoration: none; font-weight: 600;"
+                  style="color: var(--brand-blue); text-decoration: none; font-weight: 600;"
                 >Show</a>
               </span>
             </label>

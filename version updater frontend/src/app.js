@@ -31,6 +31,8 @@ import {
   bindSimulatorEvents
 } from './pages/simulatorPage.js';
 
+const SIDEBAR_COLLAPSE_KEY = 'agentic_harness_updater_sidebar_collapsed';
+
 export function mountApp(rootElement) {
   const feedEndpoint = releaseService.getFeedEndpoint();
 
@@ -56,19 +58,105 @@ export function mountApp(rootElement) {
     <div id="toastContainer" class="toast-container" aria-live="polite"></div>
   `;
 
+  let savedCollapsed = false;
+  try {
+    savedCollapsed = localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === 'true';
+  } catch {
+    savedCollapsed = false;
+  }
+
   const state = {
     user: authService.getSession(),
     activeRelease: null,
-    history: {}
+    history: {},
+    sidebarCollapsed: savedCollapsed,
+    mobileMenuOpen: false
   };
 
+  const mobileQuery = window.matchMedia('(max-width: 768px)');
+
+  function syncNavigationControls() {
+    const isMobile = mobileQuery.matches;
+    const sidebar = $('#appSidebar');
+    const sidebarHeader = $('#sidebarHeader');
+    const backdrop = $('#sidebarBackdrop');
+    const toggleBtn = $('#sidebarToggleBtn');
+    const existingCloseBtn = $('#mobileCloseBtn');
+
+    if (isMobile) {
+      sidebar?.classList.remove('sidebar--collapsed');
+      sidebar?.classList.toggle('open', state.mobileMenuOpen);
+      backdrop?.classList.toggle('visible', state.mobileMenuOpen);
+      backdrop?.setAttribute('aria-hidden', state.mobileMenuOpen ? 'false' : 'true');
+
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', state.mobileMenuOpen ? 'true' : 'false');
+        toggleBtn.title = state.mobileMenuOpen ? 'Close navigation' : 'Open navigation';
+        toggleBtn.setAttribute(
+          'aria-label',
+          state.mobileMenuOpen ? 'Close navigation' : 'Open navigation'
+        );
+      }
+
+      if (state.mobileMenuOpen) {
+        if (!existingCloseBtn && sidebarHeader) {
+          const closeBtn = document.createElement('button');
+          closeBtn.id = 'mobileCloseBtn';
+          closeBtn.type = 'button';
+          closeBtn.className = 'icon-btn sidebar__mobile-close';
+          closeBtn.setAttribute('aria-label', 'Close navigation');
+          closeBtn.innerHTML =
+            '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>';
+          closeBtn.addEventListener('click', closeMobileSidebar);
+          sidebarHeader.appendChild(closeBtn);
+        }
+      } else if (existingCloseBtn) {
+        existingCloseBtn.remove();
+      }
+    } else {
+      state.mobileMenuOpen = false;
+      sidebar?.classList.remove('open');
+      backdrop?.classList.remove('visible');
+      backdrop?.setAttribute('aria-hidden', 'true');
+      sidebar?.classList.toggle('sidebar--collapsed', state.sidebarCollapsed);
+
+      if (existingCloseBtn) {
+        existingCloseBtn.remove();
+      }
+
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', state.sidebarCollapsed ? 'false' : 'true');
+        toggleBtn.title = state.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+        toggleBtn.setAttribute(
+          'aria-label',
+          state.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
+        );
+      }
+    }
+  }
+
   function closeMobileSidebar() {
-    $('#appSidebar')?.classList.remove('open');
-    $('#sidebarBackdrop')?.classList.remove('visible');
+    if (!state.mobileMenuOpen) return;
+    state.mobileMenuOpen = false;
+    syncNavigationControls();
+  }
+
+  function toggleSidebar() {
+    if (mobileQuery.matches) {
+      state.mobileMenuOpen = !state.mobileMenuOpen;
+    } else {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSE_KEY, String(state.sidebarCollapsed));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    syncNavigationControls();
   }
 
   function switchTab(tabId) {
-    let activeTitle = 'Release & Update Orchestrator';
+    let activeTitle = 'Overview & Endpoint';
     $$('.tab-btn').forEach((btn) => {
       const isActive = btn.dataset.tab === tabId;
       btn.classList.toggle('active', isActive);
@@ -140,16 +228,25 @@ export function mountApp(rootElement) {
 
     authGate?.classList.add('hidden');
     appInterface?.classList.remove('hidden');
+    syncNavigationControls();
     syncRegistry();
   }
 
-  // Mobile sidebar controls
-  $('#mobileMenuBtn')?.addEventListener('click', () => {
-    $('#appSidebar')?.classList.add('open');
-    $('#sidebarBackdrop')?.classList.add('visible');
-  });
-  $('#mobileCloseBtn')?.addEventListener('click', closeMobileSidebar);
+  // Unified sidebar toggle & mobile drawer controls
+  $('#sidebarToggleBtn')?.addEventListener('click', toggleSidebar);
   $('#sidebarBackdrop')?.addEventListener('click', closeMobileSidebar);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.mobileMenuOpen) {
+      closeMobileSidebar();
+    }
+  });
+
+  if (typeof mobileQuery.addEventListener === 'function') {
+    mobileQuery.addEventListener('change', syncNavigationControls);
+  } else if (typeof mobileQuery.addListener === 'function') {
+    mobileQuery.addListener(syncNavigationControls);
+  }
 
   // Tab routing
   $$('.tab-btn').forEach((btn) => {
@@ -205,7 +302,7 @@ export function mountApp(rootElement) {
     } catch (err) {
       if (authMsg) {
         authMsg.textContent = err.message;
-        authMsg.style.color = 'var(--accent-rose)';
+        authMsg.style.color = 'var(--status-error)';
       }
       showToast(err.message, 'error');
     } finally {
@@ -217,7 +314,7 @@ export function mountApp(rootElement) {
   $('#signOutBtn')?.addEventListener('click', () => {
     authService.signOut();
     applyAuthState(null);
-    showToast('Signed out of Agentic-HARNESS console', 'info');
+    showToast('Signed out of Agentic Harness console', 'info');
   });
 
   $('#refreshBtn')?.addEventListener('click', async () => {
@@ -276,5 +373,6 @@ export function mountApp(rootElement) {
     getActiveRelease: () => state.activeRelease
   });
 
+  syncNavigationControls();
   applyAuthState(state.user);
 }

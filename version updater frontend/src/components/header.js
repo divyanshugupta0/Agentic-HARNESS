@@ -2,14 +2,22 @@ export function renderHeaderMarkup() {
   return `
     <header class="app-header">
       <div class="header-left">
-        <button id="mobileMenuBtn" type="button" class="icon-btn mobile-menu-btn" aria-label="Open navigation">
+        <button
+          id="sidebarToggleBtn"
+          type="button"
+          class="icon-btn"
+          aria-label="Toggle sidebar"
+          aria-expanded="true"
+          aria-controls="appSidebar"
+          title="Collapse sidebar"
+        >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="3" y1="6" x2="21" y2="6" />
             <line x1="3" y1="12" x2="21" y2="12" />
             <line x1="3" y1="18" x2="21" y2="18" />
           </svg>
         </button>
-        <h1 class="app-title" id="activeSectionTitle">Release &amp; Update Orchestrator</h1>
+        <h1 class="app-title" id="activeSectionTitle">Overview &amp; Endpoint</h1>
         <span class="version-chip" id="headerChannelChip">Windows · x64</span>
       </div>
 

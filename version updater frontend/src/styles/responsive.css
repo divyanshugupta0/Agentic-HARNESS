@@ -25,12 +25,8 @@
     transform: translateX(0);
   }
 
-  .sidebar__mobile-close {
-    display: inline-flex;
-  }
-
-  .mobile-menu-btn {
-    display: inline-flex;
+  .app-header {
+    padding: 0 16px;
   }
 
   .dashboard-scroll {

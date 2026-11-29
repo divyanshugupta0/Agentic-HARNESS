@@ -12,7 +12,7 @@ export function renderHistoryPageMarkup() {
           <div class="card-title-group">
             <span class="eyebrow">Audit &amp; Rollback Hub</span>
             <h2 class="card-title">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--brand-violet)" stroke-width="2">
                 <circle cx="12" cy="12" r="10" />
                 <polyline points="12 6 12 12 14 14" />
               </svg>
@@ -188,7 +188,7 @@ export function updateHistoryView({ history, activeRelease, onPromote, onDelete 
               ? `
             <div class="history-manifest-link">
               <span class="detail-label">Manifest Endpoint:</span>
-              <a href="${escapeHtml(r.latestYmlUrl)}" target="_blank" rel="noopener" class="font-mono" style="font-size: 12px; color: var(--accent-cyan);">
+              <a href="${escapeHtml(r.latestYmlUrl)}" target="_blank" rel="noopener" class="font-mono" style="font-size: 12px; color: var(--brand-blue);">
                 ${escapeHtml(r.latestYmlUrl)}
               </a>
             </div>
