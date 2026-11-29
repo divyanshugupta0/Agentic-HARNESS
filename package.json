@@ -4,13 +4,14 @@
   "description": "Agentic Harness — Autonomous Local AI Agent Platform",
   "scripts": {
     "dev": "node scripts/web-dev.js",
-    "updater:dev": "node scripts/updater-dev.js",
     "web:dev": "node scripts/web-dev.js",
     "start": "npm run desktop:dev",
     "desktop:dev": "npm --prefix agentic-harness run dev",
     "build": "npm --prefix agentic-harness run build",
     "frontend:dev": "npm --prefix frontend run dev",
     "frontend:build": "npm --prefix frontend run build",
-    "auth:dev": "npm --prefix backend run start"
+    "auth:dev": "npm --prefix backend run start",
+    "updater:dev": "node scripts/updater-dev.js",
+    "updater:build": "npm --prefix \"version updater frontend\" run build"
   }
 }
