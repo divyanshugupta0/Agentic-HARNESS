@@ -282,30 +282,32 @@ export function ApiProvidersSettings() {
               </div>
             </div>
 
-            {(activeTemplate.isCustom || activeTemplate.type === 'openrouter' || activeTemplate.type === 'groq') && (
-              <div className="auth-form__group">
-                <label className="auth-form__label">
-                  {activeTemplate.isCustom
-                    ? 'Model IDs (comma-separated)'
-                    : 'Custom / Free Model IDs (optional, comma-separated)'}
-                </label>
-                <div className="auth-form__input-wrapper">
-                  <input
-                    type="text"
-                    className="auth-form__input"
-                    value={customModelsInput}
-                    onChange={(e) => setCustomModelsInput(e.target.value)}
-                    placeholder={
-                      activeTemplate.type === 'openrouter'
-                        ? 'e.g. meta-llama/llama-3.3-70b-instruct:free, deepseek/deepseek-r1:free'
-                        : activeTemplate.type === 'groq'
-                          ? 'e.g. llama-3.3-70b-versatile, qwen-qwq-32b'
-                          : 'e.g. llama-3.1-8b, qwen-2.5-coder'
-                    }
-                  />
-                </div>
+            <div className="auth-form__group">
+              <label className="auth-form__label">
+                {activeTemplate.isCustom
+                  ? 'Model IDs (comma-separated)'
+                  : 'Custom Model IDs (optional, comma-separated)'}
+              </label>
+              <div className="auth-form__input-wrapper">
+                <input
+                  type="text"
+                  className="auth-form__input"
+                  value={customModelsInput}
+                  onChange={(e) => setCustomModelsInput(e.target.value)}
+                  placeholder={
+                    {
+                      gemini: 'e.g. gemini-2.5-pro, gemini-2.5-flash, gemini-2.0-flash-thinking-exp',
+                      anthropic: 'e.g. claude-3-7-sonnet-20250219, claude-3-5-haiku-latest',
+                      openai: 'e.g. gpt-4.1, o4-mini, gpt-4o',
+                      deepseek: 'e.g. deepseek-reasoner, deepseek-chat',
+                      ollama: 'e.g. llama3.2:latest, qwen2.5-coder:14b',
+                      openrouter: 'e.g. meta-llama/llama-3.3-70b-instruct:free, deepseek/deepseek-r1:free',
+                      groq: 'e.g. llama-3.3-70b-versatile, qwen-qwq-32b'
+                    }[activeTemplate.type] || 'e.g. llama-3.1-8b, qwen-2.5-coder'
+                  }
+                />
               </div>
-            )}
+            </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
               <Button

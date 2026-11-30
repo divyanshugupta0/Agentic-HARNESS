@@ -6,7 +6,7 @@
 
 import { sanitizeDiagnostics, createDiagnostic, ERROR_CATEGORIES } from '../utils/diagnostics.js';
 
-const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3002').replace(/\/$/, '');
+const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 const PROVIDERS_STORAGE_KEY = 'agentic_harness_providers';
 const PROVIDER_KEY_PREFIX = 'agentic_harness_provider_key_';
 const ACTIVE_PROVIDER_KEY = 'agentic_harness_active_provider';
@@ -54,13 +54,18 @@ export const PROVIDER_TEMPLATES = [
   {
     type: 'gemini',
     name: 'Google Gemini',
-    description: 'Gemini 2.5 Pro and Gemini 2.0 Flash models',
+    description: 'Gemini 2.5 Pro, 2.5 Flash, 2.0 Flash, and 1.5 models',
     requiresKey: true,
     keyPlaceholder: 'AIzaSy...',
     defaultBaseURL: 'https://generativelanguage.googleapis.com/v1beta',
     models: [
-      { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', context: '1M', tag: 'Deep Multimodal' },
-      { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', context: '1M', tag: 'Realtime Agentic' }
+      { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', context: '1M', tag: 'Pro' },
+      { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', context: '1M', tag: 'Fast' },
+      { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite', context: '1M', tag: 'Fast' },
+      { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', context: '1M', tag: 'Realtime Agentic' },
+      { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash-Lite', context: '1M', tag: 'Fast' },
+      { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', context: '2M', tag: 'Pro' },
+      { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', context: '1M', tag: 'Fast' }
     ]
   },
   {
@@ -325,6 +330,89 @@ class ProviderService {
     this.saveProviders(providers);
   }
 
+  async fetchGeminiModelsDirect(provider, apiKey) {
+    const base = (provider.baseURL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+    const allModels = [];
+    let pageToken = null;
+
+    for (let page = 0; page < 10; page += 1) {
+      const url = pageToken
+        ? `${base}/models?pageSize=100&pageToken=${encodeURIComponent(pageToken)}`
+        : `${base}/models?pageSize=100`;
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: apiKey ? { 'x-goog-api-key': apiKey } : {}
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+      }
+      if (Array.isArray(payload.models)) {
+        allModels.push(...payload.models);
+      }
+      pageToken = payload.nextPageToken || null;
+      if (!pageToken) break;
+    }
+
+    return allModels
+      .filter((m) =>
+        Array.isArray(m.supportedGenerationMethods) &&
+        (m.supportedGenerationMethods.includes('generateContent') ||
+          m.supportedGenerationMethods.includes('bidiGenerateContent'))
+      )
+      .map((m) => {
+        const id = String(m.name || '').replace(/^models\//, '');
+        const limit = Number(m.inputTokenLimit);
+        const context = !Number.isFinite(limit) || limit <= 0
+          ? 'Standard'
+          : limit >= 1000000
+          ? `${Math.round((limit / 1000000) * 10) / 10}M`.replace('.0M', 'M')
+          : limit >= 1000
+          ? `${Math.round(limit / 1000)}k`
+          : String(limit);
+        const isLiveOnly =
+          !m.supportedGenerationMethods.includes('generateContent') &&
+          m.supportedGenerationMethods.includes('bidiGenerateContent');
+        return {
+          id,
+          name: m.displayName || id,
+          context,
+          tag: isLiveOnly
+            ? 'Live Audio'
+            : id.includes('flash')
+            ? 'Fast'
+            : id.includes('pro')
+            ? 'Pro'
+            : 'Gemini',
+          provider: provider.name
+        };
+      })
+      .filter((m) => m.id)
+      .sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
+  }
+
+  applySyncedModels(providerId, liveModels) {
+    if (!Array.isArray(liveModels) || liveModels.length === 0) return;
+    const providers = this.getConfiguredProviders();
+    const idx = providers.findIndex((p) => p.id === providerId);
+    if (idx < 0) return;
+
+    const customEntries = (providers[idx].customModelIds || []).map((modelId) => ({
+      id: modelId,
+      name: modelId,
+      context: 'Custom',
+      tag: modelId.endsWith(':free') ? 'Free' : 'Custom',
+      provider: providers[idx].name
+    }));
+    const seen = new Set(customEntries.map((m) => m.id));
+    providers[idx] = {
+      ...providers[idx],
+      models: [...customEntries, ...liveModels.filter((m) => !seen.has(m.id))],
+      updatedAt: new Date().toISOString()
+    };
+    this.saveProviders(providers);
+  }
+
   async fetchAndSyncModels(providerId) {
     const provider = this.getProviderById(providerId);
     if (!provider) {
@@ -348,6 +436,11 @@ class ProviderService {
 
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload.success) {
+        if (provider.type === 'gemini' && apiKey) {
+          const directModels = await this.fetchGeminiModelsDirect(provider, apiKey);
+          this.applySyncedModels(provider.id, directModels);
+          return { success: true, models: directModels };
+        }
         return {
           success: false,
           error: payload.error || `HTTP ${response.status}`,
@@ -356,29 +449,22 @@ class ProviderService {
       }
 
       const liveModels = Array.isArray(payload.models) ? payload.models : [];
-      if (liveModels.length > 0) {
-        const providers = this.getConfiguredProviders();
-        const idx = providers.findIndex((p) => p.id === provider.id);
-        if (idx >= 0) {
-          const customEntries = (providers[idx].customModelIds || []).map((modelId) => ({
-            id: modelId,
-            name: modelId,
-            context: 'Custom',
-            tag: modelId.endsWith(':free') ? 'Free' : 'Custom',
-            provider: providers[idx].name
-          }));
-          const seen = new Set(customEntries.map((m) => m.id));
-          providers[idx] = {
-            ...providers[idx],
-            models: [...customEntries, ...liveModels.filter((m) => !seen.has(m.id))],
-            updatedAt: new Date().toISOString()
-          };
-          this.saveProviders(providers);
-        }
-      }
-
+      this.applySyncedModels(provider.id, liveModels);
       return { success: true, models: liveModels };
     } catch (err) {
+      if (provider.type === 'gemini' && apiKey) {
+        try {
+          const directModels = await this.fetchGeminiModelsDirect(provider, apiKey);
+          this.applySyncedModels(provider.id, directModels);
+          return { success: true, models: directModels };
+        } catch (directErr) {
+          return {
+            success: false,
+            error: directErr.message || err.message || 'Network error while fetching Gemini models',
+            models: provider.models || []
+          };
+        }
+      }
       return {
         success: false,
         error: err.message || 'Network error while fetching models',

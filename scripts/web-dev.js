@@ -219,12 +219,17 @@ function startElectron(frontendUrl, backendPort) {
 }
 
   if (!frontendAlreadyRunning) {
+    const frontendServiceEnv = {
+      ...process.env,
+      VITE_AUTH_API_URL: process.env.VITE_AUTH_API_URL || backendEnv.VITE_AUTH_API_URL || `http://localhost:${backendPort}`,
+      VITE_USER_API_URL: process.env.VITE_USER_API_URL || backendEnv.VITE_USER_API_URL || `http://localhost:${backendPort}`
+    };
     startService(
       'Frontend',
       path.join(frontendDir, 'node_modules', 'vite', 'bin', 'vite.js'),
       frontendDir,
       ['--host', configuredOrigin.hostname, '--port', String(frontendPort), '--strictPort'],
-      process.env
+      frontendServiceEnv
     );
   }
 

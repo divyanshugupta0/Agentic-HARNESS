@@ -6,14 +6,17 @@ import {
   Settings,
   X,
   Check,
-  Loader
+  Loader,
+  Send
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useChat } from '../../hooks/useChat';
 import { providerService } from '../../services/providerService';
+import { fileService } from '../../services/fileService';
+import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../../utils/toolLoop';
 import { LiquidOrbVisualizer } from './LiquidOrbVisualizer';
 
-const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3002').replace(/\/$/, '');
+const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
 const VOICE_OPTIONS = [
   { id: 'en-US-AriaNeural', name: 'Aria', desc: 'Warm & expressive' },
@@ -28,7 +31,7 @@ const VOICE_OPTIONS = [
  * and routes captured voice directly to the currently selected model.
  */
 export function LiveAudioOverlay({ isOpen, onClose }) {
-  const { selectedModel } = useChat();
+  const { selectedModel, activeTools } = useChat();
   const [isActive, setIsActive] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isUserSpeaking, setIsUserSpeaking] = useState(false);
@@ -42,21 +45,33 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     engineName: 'Kyutai Pocket TTS'
   });
   const [caption, setCaption] = useState('');
+  const [userTranscript, setUserTranscript] = useState('');
+  const [micLevel, setMicLevel] = useState(0);
+  const [audioDevices, setAudioDevices] = useState([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState('');
+  const [isManualRecording, setIsManualRecording] = useState(false);
   const [activeTarget, setActiveTarget] = useState(() => providerService.getActiveTarget(selectedModel));
   const [audioInstances, setAudioInstances] = useState({ analyser: null, context: null });
 
   const audioContextRef = useRef(null);
   const analyserRef = useRef(null);
   const sourceNodeRef = useRef(null);
+  const processorNodeRef = useRef(null);
   const mediaStreamRef = useRef(null);
-  const mediaRecorderRef = useRef(null);
+  const streamAbortRef = useRef(null);
   const activeAudioElRef = useRef(null);
-  const vadRafRef = useRef(null);
   const historyRef = useRef([]);
   const timerRef = useRef(null);
   const duplexStateRef = useRef('IDLE');
   const isMutedRef = useRef(false);
+  const isManualRecordingRef = useRef(false);
+  const finishCaptureRef = useRef(null);
   const selectedModelRef = useRef(selectedModel);
+  const activeToolsRef = useRef(activeTools);
+
+  useEffect(() => {
+    activeToolsRef.current = activeTools;
+  }, [activeTools]);
 
   useEffect(() => {
     duplexStateRef.current = duplexState;
@@ -97,146 +112,404 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     return () => clearInterval(timerRef.current);
   }, [isActive]);
 
-  const blobToBase64 = (blob) =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const res = String(reader.result || '');
-        const comma = res.indexOf(',');
-        resolve(comma >= 0 ? res.slice(comma + 1) : res);
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
+  const encodePcmWavBase64 = (floatChunks, inputSampleRate) => {
+    let totalLen = 0;
+    for (const c of floatChunks) totalLen += c.length;
+    if (totalLen === 0) return '';
 
-  const startVadLoop = (stream, analyser) => {
-    const buffer = new Float32Array(analyser.fftSize);
-    let isRecording = false;
-    let speechStartAt = 0;
-    let lastVoiceAt = 0;
-    let chunks = [];
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of floatChunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
 
-    const beginRecording = () => {
-      if (isRecording || !window.MediaRecorder) return;
-      try {
-        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : 'audio/webm';
-        const recorder = new MediaRecorder(stream, { mimeType });
-        chunks = [];
-        recorder.ondataavailable = (e) => {
-          if (e.data && e.data.size > 0) chunks.push(e.data);
-        };
-        recorder.onstop = async () => {
-          setIsUserSpeaking(false);
-          const duration = performance.now() - speechStartAt;
-          if (duration < 350 || chunks.length === 0) return;
-          const blob = new Blob(chunks, { type: mimeType });
-          try {
-            const b64 = await blobToBase64(blob);
-            await sendVoiceToSelectedModel({ mimeType: 'audio/webm', data: b64 });
-          } catch (_) {}
-        };
-        recorder.start(250);
-        mediaRecorderRef.current = recorder;
-        isRecording = true;
-        setIsUserSpeaking(true);
-        speechStartAt = performance.now();
-        lastVoiceAt = speechStartAt;
-      } catch (_) {}
+    const targetRate = 16000;
+    let samples = merged;
+    if (inputSampleRate && inputSampleRate !== targetRate) {
+      const ratio = inputSampleRate / targetRate;
+      const outLen = Math.max(1, Math.floor(merged.length / ratio));
+      samples = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const idx = i * ratio;
+        const i0 = Math.floor(idx);
+        const i1 = Math.min(merged.length - 1, i0 + 1);
+        const frac = idx - i0;
+        samples[i] = merged[i0] * (1 - frac) + merged[i1] * frac;
+      }
+    }
+
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeStr = (pos, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
     };
 
-    const finishRecording = () => {
-      if (!isRecording) return;
-      isRecording = false;
-      setIsUserSpeaking(false);
-      const rec = mediaRecorderRef.current;
-      mediaRecorderRef.current = null;
-      if (rec && rec.state !== 'inactive') {
-        try {
-          rec.stop();
-        } catch (_) {}
-      }
-    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // PCM format
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true); // byte rate
+    view.setUint16(32, 2, true); // block align
+    view.setUint16(34, 16, true); // bits per sample
+    writeStr(36, 'data');
+    view.setUint32(40, samples.length * 2, true);
 
-    const tick = () => {
-      if (!mediaStreamRef.current) return;
+    let pos = 44;
+    for (let i = 0; i < samples.length; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      pos += 2;
+    }
 
-      if (audioContextRef.current?.state === 'suspended') {
-        audioContextRef.current.resume().catch(() => {});
-      }
-
-      if (isMutedRef.current || duplexStateRef.current === 'THINKING') {
-        if (isRecording) finishRecording();
-        vadRafRef.current = requestAnimationFrame(tick);
-        return;
-      }
-
-      analyser.getFloat32TimeDomainData(buffer);
-      let sum = 0;
-      for (let i = 0; i < buffer.length; i++) sum += buffer[i] * buffer[i];
-      const rms = Math.sqrt(sum / buffer.length);
-      const now = performance.now();
-
-      if (rms > 0.012) {
-        if (duplexStateRef.current === 'SPEAKING') {
-          handleBargeIn();
-        }
-        if (!isRecording && duplexStateRef.current === 'LISTENING') {
-          beginRecording();
-        }
-        lastVoiceAt = now;
-      } else if (isRecording && now - lastVoiceAt > 1100) {
-        finishRecording();
-      }
-
-      vadRafRef.current = requestAnimationFrame(tick);
-    };
-
-    vadRafRef.current = requestAnimationFrame(tick);
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
   };
 
-  const initWebAudio = async () => {
+  const transcribeLocalWav = async (wavBase64) => {
+    if (!wavBase64) return { success: false, text: '' };
+    if (typeof window !== 'undefined' && window.api?.sendMessage) {
+      return await api.send('liveAudio:transcribeWav', { wavBase64 });
+    }
+    const res = await fetch(`${API_BASE_URL}/api/audio/transcribe-local`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wavBase64 })
+    });
+    return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+  };
+
+  const refreshAudioDevices = async () => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const inputs = all.filter((d) => d.kind === 'audioinput');
+      setAudioDevices(inputs);
+      if (!selectedDeviceId && inputs.length > 0) {
+        setSelectedDeviceId(inputs[0].deviceId);
+      }
+    } catch (_) {}
+  };
+
+  const teardownWebAudio = () => {
+    finishCaptureRef.current = null;
+    if (processorNodeRef.current) {
+      try {
+        processorNodeRef.current.onaudioprocess = null;
+        processorNodeRef.current.disconnect();
+      } catch (_) {}
+      processorNodeRef.current = null;
+    }
+    if (sourceNodeRef.current) {
+      try {
+        sourceNodeRef.current.disconnect();
+      } catch (_) {}
+      sourceNodeRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
+    setAudioInstances({ analyser: null, context: null });
+    setMicLevel(0);
+  };
+
+  const initWebAudio = async (overrideDeviceId = selectedDeviceId) => {
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         setCaption('Microphone API is unavailable in this environment.');
         return;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
+
+      teardownWebAudio();
+
+      const audioConstraints = overrideDeviceId
+        ? {
+            deviceId: { exact: overrideDeviceId },
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        : {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          };
+
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+
       if (!stream.getAudioTracks().length) {
         setCaption('No microphone input device detected.');
         return;
       }
       mediaStreamRef.current = stream;
+      refreshAudioDevices();
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
+
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.8;
 
       const source = ctx.createMediaStreamSource(stream);
-      // Connect through a zero-gain node so Chromium continuously pulls mic frames into AnalyserNode without echo
+      // Human speech bandpass filter (140 Hz - 3400 Hz) to reject bass/music/rumble/hiss
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 140;
+      highpass.Q.value = 0.707;
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 3400;
+      lowpass.Q.value = 0.707;
+
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      // Tiny non-zero gain ensures Chromium continuously pulls mic frames without audible echo
       const silentGain = ctx.createGain();
-      silentGain.gain.value = 0;
-      source.connect(analyser);
-      analyser.connect(silentGain);
+      silentGain.gain.value = 0.00001;
+
+      source.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(analyser);
+      analyser.connect(processor);
+      processor.connect(silentGain);
       silentGain.connect(ctx.destination);
 
       sourceNodeRef.current = source;
+      processorNodeRef.current = processor;
       audioContextRef.current = ctx;
       analyserRef.current = analyser;
       setAudioInstances({ analyser, context: ctx });
-      startVadLoop(stream, analyser);
+
+      const preRoll = [];
+      const MAX_PRE_ROLL = 4;
+      let capturedChunks = [];
+      let isCapturing = false;
+      let speechStartAt = 0;
+      let lastVoiceAt = 0;
+      let lastUiMeterAt = 0;
+      let lastInterimAt = 0;
+      let isInterimBusy = false;
+      let isFinalizing = false;
+      let noiseFloor = 0.0012;
+      let consecutiveSpeechFrames = 0;
+
+      // Classify whether a frame is likely human vocal speech rather than music/noise
+      const isHumanSpeechFrame = (samples, sampleRate, rms) => {
+        const dynamicThreshold = Math.max(0.0024, noiseFloor * 2.1);
+        if (rms <= dynamicThreshold) return false;
+
+        // 1) Zero-Crossing Rate (ZCR) check: reject sub-bass/rumble (<0.012) & hiss/cymbals (>0.28)
+        let zeroCrossings = 0;
+        for (let i = 1; i < samples.length; i++) {
+          if ((samples[i - 1] >= 0 && samples[i] < 0) || (samples[i - 1] < 0 && samples[i] >= 0)) {
+            zeroCrossings++;
+          }
+        }
+        const zcr = zeroCrossings / samples.length;
+        if (zcr < 0.01 || zcr > 0.3) return false;
+
+        // 2) Normalized autocorrelation in human fundamental pitch range (75 Hz - 380 Hz)
+        const step = 4;
+        const dsLen = Math.min(512, Math.floor(samples.length / step));
+        const minLag = Math.max(2, Math.floor(sampleRate / 380 / step));
+        const maxLag = Math.min(dsLen - 2, Math.floor(sampleRate / 75 / step));
+
+        let energy = 0;
+        for (let i = 0; i < dsLen; i++) {
+          const v = samples[i * step];
+          energy += v * v;
+        }
+        if (energy <= 1e-9) return false;
+
+        let bestNormCorr = 0;
+        for (let lag = minLag; lag <= maxLag; lag++) {
+          let corr = 0;
+          for (let i = 0; i < dsLen - lag; i++) {
+            corr += samples[i * step] * samples[(i + lag) * step];
+          }
+          const norm = corr / energy;
+          if (norm > bestNormCorr) bestNormCorr = norm;
+        }
+
+        // Voiced human speech has strong harmonic periodicity (>= 0.34)
+        return bestNormCorr >= 0.34;
+      };
+
+      const finalizeUtterance = async (wasManual = false) => {
+        if (!isCapturing || isFinalizing) return;
+        isCapturing = false;
+        isFinalizing = true;
+        isManualRecordingRef.current = false;
+        setIsManualRecording(false);
+        setIsUserSpeaking(false);
+
+        const chunksToProcess = capturedChunks;
+        capturedChunks = [];
+        const duration = performance.now() - speechStartAt;
+
+        if ((!wasManual && duration < 200) || chunksToProcess.length === 0) {
+          isFinalizing = false;
+          return;
+        }
+
+        try {
+          setDuplexState('THINKING');
+          duplexStateRef.current = 'THINKING';
+          setUserTranscript('Transcribing locally...');
+          const wavB64 = encodePcmWavBase64(chunksToProcess, ctx.sampleRate);
+          const sttRes = await transcribeLocalWav(wavB64);
+
+          if (!sttRes?.success) {
+            setCaption(sttRes?.error || 'Local speech recognition failed.');
+            setDuplexState('LISTENING');
+            duplexStateRef.current = 'LISTENING';
+            isFinalizing = false;
+            return;
+          }
+
+          const heard = String(sttRes.text || '').trim();
+          if (!heard) {
+            setUserTranscript('');
+            setCaption(wasManual ? "Didn't catch any words. Try speaking again." : '');
+            setDuplexState('LISTENING');
+            duplexStateRef.current = 'LISTENING';
+            isFinalizing = false;
+            return;
+          }
+
+          setUserTranscript(heard);
+          await sendToLiveLlm({ textPrompt: heard });
+        } catch (err) {
+          setCaption(`Voice transcription error: ${err.message || 'Unknown error'}`);
+          setDuplexState('LISTENING');
+          duplexStateRef.current = 'LISTENING';
+        } finally {
+          isFinalizing = false;
+        }
+      };
+
+      finishCaptureRef.current = () => {
+        if (!isCapturing) {
+          isCapturing = true;
+          speechStartAt = performance.now();
+          lastVoiceAt = speechStartAt;
+          capturedChunks = [...preRoll];
+          setIsUserSpeaking(true);
+        } else {
+          finalizeUtterance(true);
+        }
+      };
+
+      processor.onaudioprocess = (event) => {
+        if (!mediaStreamRef.current) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(input.length);
+        copy.set(input);
+
+        let sum = 0;
+        for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
+        const rms = Math.sqrt(sum / copy.length);
+        const now = performance.now();
+
+        if (now - lastUiMeterAt > 80) {
+          lastUiMeterAt = now;
+          const pct = isMutedRef.current ? 0 : Math.min(100, Math.round(rms * 2800));
+          setMicLevel(pct);
+        }
+
+        if (isMutedRef.current || isFinalizing || duplexStateRef.current === 'THINKING') {
+          if (isCapturing) {
+            isCapturing = false;
+            capturedChunks = [];
+            setIsUserSpeaking(false);
+          }
+          return;
+        }
+
+        preRoll.push(copy);
+        if (preRoll.length > MAX_PRE_ROLL) preRoll.shift();
+
+        const speechDetected = isHumanSpeechFrame(copy, ctx.sampleRate, rms);
+        if (!isCapturing && !speechDetected) {
+          noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+        }
+
+        if (speechDetected) {
+          consecutiveSpeechFrames += 1;
+        } else {
+          consecutiveSpeechFrames = 0;
+        }
+
+        const sustainThreshold = Math.max(0.0022, noiseFloor * 1.7);
+        if (consecutiveSpeechFrames >= 2 || isManualRecordingRef.current) {
+          if (duplexStateRef.current === 'SPEAKING' && consecutiveSpeechFrames >= 2) {
+            handleBargeIn();
+          }
+          if (!isCapturing && (duplexStateRef.current === 'LISTENING' || isManualRecordingRef.current)) {
+            isCapturing = true;
+            setIsUserSpeaking(true);
+            speechStartAt = now;
+            lastVoiceAt = now;
+            lastInterimAt = now;
+            capturedChunks = [...preRoll];
+          }
+        }
+
+        if (isCapturing && (speechDetected || rms > sustainThreshold)) {
+          lastVoiceAt = now;
+        }
+
+        if (isCapturing) {
+          capturedChunks.push(copy);
+
+          // Real-time partial transcription every ~1.5s while speaking
+          if (now - lastInterimAt > 1500 && !isInterimBusy && capturedChunks.length > 0) {
+            lastInterimAt = now;
+            isInterimBusy = true;
+            const snapshot = [...capturedChunks];
+            const wavB64 = encodePcmWavBase64(snapshot, ctx.sampleRate);
+            transcribeLocalWav(wavB64)
+              .then((res) => {
+                if (isCapturing && res?.success && res.text) {
+                  setUserTranscript(`${res.text}...`);
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                isInterimBusy = false;
+              });
+          }
+
+          if (!isManualRecordingRef.current && now - lastVoiceAt > 780) {
+            finalizeUtterance(false);
+          } else if (now - speechStartAt > 12000) {
+            finalizeUtterance(isManualRecordingRef.current);
+          }
+        }
+      };
     } catch (err) {
       console.warn('Microphone access unavailable:', err);
       setCaption(`Microphone unavailable: ${err.message || 'Permission denied'}`);
@@ -245,6 +518,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
   const startSession = async () => {
     setCaption('');
+    setUserTranscript('');
     historyRef.current = [];
     try {
       const res = await api.send('liveAudio:start', {
@@ -260,21 +534,14 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
     setIsActive(true);
     setDuplexState('LISTENING');
+    duplexStateRef.current = 'LISTENING';
     initWebAudio();
   };
 
   const stopSession = async () => {
-    if (vadRafRef.current) {
-      cancelAnimationFrame(vadRafRef.current);
-      vadRafRef.current = null;
-    }
-
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.onstop = null;
-        mediaRecorderRef.current.stop();
-      } catch (_) {}
-      mediaRecorderRef.current = null;
+    if (streamAbortRef.current) {
+      try { streamAbortRef.current.abort(); } catch (_) {}
+      streamAbortRef.current = null;
     }
 
     try {
@@ -290,26 +557,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       activeAudioElRef.current = null;
     }
 
-    if (sourceNodeRef.current) {
-      try {
-        sourceNodeRef.current.disconnect();
-      } catch (_) {}
-      sourceNodeRef.current = null;
-    }
-
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
-    }
-
-    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-      audioContextRef.current.close().catch(() => {});
-      audioContextRef.current = null;
-    }
-
-    setAudioInstances({ analyser: null, context: null });
+    teardownWebAudio();
+    isManualRecordingRef.current = false;
+    setIsManualRecording(false);
     setIsActive(false);
     setDuplexState('IDLE');
+    duplexStateRef.current = 'IDLE';
     setShowConfig(false);
   };
 
@@ -318,16 +571,28 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       try {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
-        utterance.onend = () => setDuplexState('LISTENING');
-        utterance.onerror = () => setDuplexState('LISTENING');
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          duplexStateRef.current = 'LISTENING';
+          setDuplexState('LISTENING');
+        };
+        utterance.onend = finish;
+        utterance.onerror = finish;
         window.speechSynthesis.speak(utterance);
+        // Safety fallback in case Chromium/Electron speechSynthesis stalls without firing onend
+        setTimeout(finish, Math.min(18000, Math.max(3000, text.length * 90)));
         return;
       } catch (_) {}
     }
-    setTimeout(() => setDuplexState('LISTENING'), 3000);
+    setTimeout(() => {
+      duplexStateRef.current = 'LISTENING';
+      setDuplexState('LISTENING');
+    }, 3000);
   };
 
-  const playNeuralSpeechBuffer = async (b64, fallbackText) => {
+  const playNeuralSpeechBuffer = async (b64, fallbackText, mimeType = 'audio/mp3') => {
     try {
       if (activeAudioElRef.current) {
         try {
@@ -337,12 +602,13 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         activeAudioElRef.current = null;
       }
 
-      const audio = new Audio(`data:audio/mp3;base64,${b64}`);
+      const audio = new Audio(`data:${mimeType || 'audio/mp3'};base64,${b64}`);
       audio.volume = 1.0;
       activeAudioElRef.current = audio;
 
       audio.onended = () => {
         activeAudioElRef.current = null;
+        duplexStateRef.current = 'LISTENING';
         setDuplexState('LISTENING');
       };
 
@@ -359,6 +625,10 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
   const handleBargeIn = async () => {
     try {
+      if (streamAbortRef.current) {
+        try { streamAbortRef.current.abort(); } catch (_) {}
+        streamAbortRef.current = null;
+      }
       window.speechSynthesis?.cancel();
       if (activeAudioElRef.current) {
         try {
@@ -380,7 +650,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     }
   };
 
-  const sendVoiceToSelectedModel = async (audioPayload) => {
+  const sendToLiveLlm = async ({ audioPayload = null, textPrompt = '' }) => {
     const target = providerService.getActiveTarget(selectedModelRef.current);
     if (!target || !target.provider || !target.model) {
       setCaption('No model configured. Add a provider in Settings first.');
@@ -388,78 +658,252 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       return;
     }
 
+    let cleanText = String(textPrompt || '').trim();
+    if (!cleanText && target.provider.type !== 'gemini' && audioPayload?.data) {
+      // If SpeechRecognition is unavailable (e.g. Electron), transcribe via a configured Gemini provider if present
+      const geminiProv = providerService
+        .getConfiguredProviders()
+        .find((p) => p.type === 'gemini' && p.status !== 'error' && providerService.getApiKey(p.id));
+      if (geminiProv) {
+        try {
+          setDuplexState('THINKING');
+          setCaption('Transcribing voice...');
+          const sttRes = await fetch(`${API_BASE_URL}/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider: {
+                type: 'gemini',
+                baseURL: geminiProv.baseURL,
+                apiKey: providerService.getApiKey(geminiProv.id)
+              },
+              model: geminiProv.models?.[0]?.id || 'gemini-2.0-flash',
+              messages: [{ role: 'user', content: 'Transcribe the user audio verbatim as plain text. Output only the transcript.' }],
+              audio: audioPayload
+            })
+          });
+          const sttData = await sttRes.json().catch(() => ({}));
+          if (sttRes.ok && sttData?.success && sttData.content) {
+            cleanText = sttData.content.trim();
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (!cleanText && target.provider.type !== 'gemini') {
+      setCaption(`Voice audio requires a Google Gemini model (or SpeechRecognition support) for ${target.model.name}.`);
+      setDuplexState('LISTENING');
+      return;
+    }
+
+    if (streamAbortRef.current) {
+      try { streamAbortRef.current.abort(); } catch (_) {}
+    }
+    const abortController = new AbortController();
+    streamAbortRef.current = abortController;
+
     setDuplexState('THINKING');
+    setUserTranscript(cleanText || 'Transcribing your voice...');
     setCaption('');
 
-    const nextMessages = [
-      ...historyRef.current,
-      { role: 'user', content: 'Respond naturally to the user audio.' }
+    const isGeminiAudio = target.provider.type === 'gemini' && Boolean(audioPayload?.data);
+    const userContent = cleanText || 'Listen to the user audio and respond naturally.';
+    const nextHistory = [...historyRef.current, { role: 'user', content: userContent }].slice(-10);
+    const activeProject = fileService.getProjectRoot();
+    const baseToolPrompt = buildToolSystemPrompt(activeToolsRef.current || [], activeProject, userContent);
+    const liveVoiceInstruction = isGeminiAudio
+      ? 'You are in Live Voice Mode. First output a single line starting with "You: " containing the exact verbatim transcription of the user audio, then on a new line output your concise spoken reply (or a ```tool_call block if an action is needed).'
+      : 'You are in Live Voice Mode. Keep spoken replies natural, concise, and direct.';
+    const loopMessages = [
+      {
+        role: 'system',
+        content: `${baseToolPrompt}\n${liveVoiceInstruction}`
+      },
+      ...nextHistory
     ];
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: {
-            type: target.provider.type,
-            baseURL: target.provider.baseURL,
-            apiKey: target.apiKey
-          },
-          model: target.model.id,
-          messages: [
-            {
-              role: 'system',
-              content: 'You are in live voice conversation mode. Keep replies natural, helpful, and concise.'
-            },
-            ...nextMessages
-          ],
-          audio: audioPayload
-        })
-      });
+      let finalReply = '';
+      for (let turn = 0; turn < 6; turn += 1) {
+        if (abortController.signal.aborted) return;
 
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || `HTTP ${response.status}`);
+        let turnRawText = '';
+        let response;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: abortController.signal,
+            body: JSON.stringify({
+              provider: {
+                type: target.provider.type,
+                baseURL: target.provider.baseURL,
+                apiKey: target.apiKey
+              },
+              model: target.model.id,
+              messages: loopMessages,
+              audio: turn === 0 ? audioPayload : null
+            })
+          });
+
+          if (response.ok) break;
+          const errPayload = await response.json().catch(() => ({}));
+          const msg = errPayload.error || `HTTP ${response.status}`;
+          if ((response.status === 429 || response.status === 503 || /high demand|try again later|rate limit/i.test(msg)) && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
+          }
+          throw new Error(msg);
+        }
+
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || '';
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith('data:')) continue;
+              const jsonStr = line.slice(5).trim();
+              if (!jsonStr) continue;
+              const evt = JSON.parse(jsonStr);
+              if (evt.error) throw new Error(evt.error);
+              if (evt.delta) {
+                turnRawText += evt.delta;
+                const cleanPreview = stripToolCallBlocks(turnRawText.replace(/<think>[\s\S]*?<\/think>/gi, ''));
+                if (isGeminiAudio && turn === 0 && cleanPreview) {
+                  const lines = cleanPreview.split(/\r?\n/);
+                  if (/^You:\s*/i.test(lines[0])) {
+                    setUserTranscript(lines[0].replace(/^You:\s*/i, '').trim());
+                    const rest = lines.slice(1).join('\n').trim();
+                    if (rest) setCaption(rest);
+                  } else {
+                    setCaption(cleanPreview);
+                  }
+                } else if (cleanPreview) {
+                  setCaption(cleanPreview);
+                }
+              }
+            }
+          }
+        } else {
+          const result = await response.json().catch(() => ({}));
+          if (!result.success) throw new Error(result.error || 'Model request failed');
+          turnRawText = result.content || '';
+        }
+
+        const calls = parseToolCalls(turnRawText);
+        if (calls.length === 0) {
+          let cleaned = stripToolCallBlocks(turnRawText.replace(/<think>[\s\S]*?<\/think>/gi, '')).trim();
+          if (isGeminiAudio && turn === 0) {
+            const lines = cleaned.split(/\r?\n/);
+            if (/^You:\s*/i.test(lines[0])) {
+              const heard = lines[0].replace(/^You:\s*/i, '').trim();
+              if (heard) {
+                setUserTranscript(heard);
+                nextHistory[nextHistory.length - 1] = { role: 'user', content: heard };
+              }
+              cleaned = lines.slice(1).join('\n').trim();
+            }
+          }
+          finalReply = cleaned;
+          break;
+        }
+
+        const results = [];
+        for (const tc of calls) {
+          setCaption(`Running ${tc.tool}.${tc.action}...`);
+          const toolRes = await api.send('tool:execute', tc).catch((e) => ({ success: false, error: e.message }));
+          const summary = toolRes?.success
+            ? JSON.stringify(toolRes.result ?? toolRes).slice(0, 2000)
+            : `Error: ${toolRes?.error || 'Tool execution failed'}`;
+          results.push(`[Tool Result for ${tc.tool}.${tc.action}]\n${summary}`);
+        }
+
+        loopMessages.push({ role: 'assistant', content: turnRawText.trim() || '(tool_call)' });
+        loopMessages.push({ role: 'user', content: results.join('\n\n') });
       }
 
-      const reply = (result.content || '').trim() || 'I did not catch that.';
-      historyRef.current = [...nextMessages, { role: 'assistant', content: reply }].slice(-12);
+      if (abortController.signal.aborted) return;
 
+      const reply = finalReply || 'Done.';
+      const spokenText = reply
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_`#>~]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim() || reply;
+      historyRef.current = [...nextHistory, { role: 'assistant', content: reply }].slice(-10);
+
+      duplexStateRef.current = 'SPEAKING';
       setDuplexState('SPEAKING');
       setCaption(reply);
 
       const ttsRes = await api.send('liveAudio:speak', {
-        text: reply,
+        text: spokenText,
         options: { voice: voicePersona }
       }).catch(() => null);
 
       if (ttsRes?.audioBase64) {
-        await playNeuralSpeechBuffer(ttsRes.audioBase64, reply);
+        await playNeuralSpeechBuffer(ttsRes.audioBase64, spokenText, ttsRes.mimeType || 'audio/mp3');
       } else {
-        speakWithBrowserFallback(reply);
+        speakWithBrowserFallback(spokenText);
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || abortController.signal.aborted) return;
       setCaption(`Error (${target.model.name}): ${err.message}`);
       setDuplexState('LISTENING');
+    } finally {
+      if (streamAbortRef.current === abortController) {
+        streamAbortRef.current = null;
+      }
     }
   };
 
   const toggleMute = () => {
     const nextMuted = !isMuted;
-    if (sourceNodeRef.current) {
-      try {
-        sourceNodeRef.current.disconnect();
-      } catch (_) {}
-      sourceNodeRef.current = null;
-    }
-
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getAudioTracks().forEach((track) => {
         track.enabled = !nextMuted;
       });
     }
+    isMutedRef.current = nextMuted;
     setIsMuted(nextMuted);
+    if (nextMuted) {
+      isManualRecordingRef.current = false;
+      setIsManualRecording(false);
+      setMicLevel(0);
+    }
+  };
+
+  const toggleManualCapture = () => {
+    if (isMuted) {
+      toggleMute();
+    }
+    if (audioContextRef.current?.state === 'suspended') {
+      audioContextRef.current.resume().catch(() => {});
+    }
+    if (duplexStateRef.current === 'SPEAKING') {
+      handleBargeIn();
+    }
+    if (!isManualRecordingRef.current) {
+      isManualRecordingRef.current = true;
+      setIsManualRecording(true);
+      if (finishCaptureRef.current) finishCaptureRef.current();
+    } else {
+      isManualRecordingRef.current = false;
+      setIsManualRecording(false);
+      if (finishCaptureRef.current) finishCaptureRef.current();
+    }
+  };
+
+  const handleDeviceChange = (deviceId) => {
+    setSelectedDeviceId(deviceId);
+    initWebAudio(deviceId);
   };
 
   const formatTime = (secs) => {
@@ -662,6 +1106,49 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
                 style={{
                   marginTop: '12px',
                   paddingTop: '10px',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.08)'
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    color: 'rgba(248, 250, 252, 0.7)',
+                    marginBottom: '6px'
+                  }}
+                >
+                  Microphone
+                </div>
+                <select
+                  value={selectedDeviceId}
+                  onChange={(e) => handleDeviceChange(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '7px 8px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    color: '#f8fafc',
+                    fontSize: '11px',
+                    outline: 'none'
+                  }}
+                >
+                  {audioDevices.length === 0 ? (
+                    <option value="">Default Microphone</option>
+                  ) : (
+                    audioDevices.map((d, idx) => (
+                      <option key={d.deviceId || idx} value={d.deviceId} style={{ backgroundColor: '#0f172a' }}>
+                        {d.label || `Microphone ${idx + 1}`}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <div
+                style={{
+                  marginTop: '12px',
+                  paddingTop: '10px',
                   borderTop: '1px solid rgba(255, 255, 255, 0.08)',
                   display: 'flex',
                   alignItems: 'center',
@@ -670,9 +1157,9 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
                   color: 'rgba(248, 250, 252, 0.55)'
                 }}
               >
-                <span>TTS Engine</span>
+                <span>STT / TTS</span>
                 <span style={{ color: '#94a3b8', fontWeight: 500 }}>
-                  {hardwareInfo.isCpuOnly ? 'Kyutai Pocket TTS' : 'PersonaPlex'}
+                  Local Speech • {hardwareInfo.isCpuOnly ? 'Kyutai TTS' : 'PersonaPlex'}
                 </span>
               </div>
             </div>
@@ -737,6 +1224,42 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
             <span>{getStatusLabel()}</span>
           </div>
 
+          {/* Live Mic Input Level Meter */}
+          <div
+            title="Microphone input level"
+            style={{
+              width: '140px',
+              height: '4px',
+              borderRadius: '9999px',
+              backgroundColor: 'rgba(255, 255, 255, 0.08)',
+              overflow: 'hidden'
+            }}
+          >
+            <div
+              style={{
+                width: `${micLevel}%`,
+                height: '100%',
+                borderRadius: '9999px',
+                backgroundColor: isUserSpeaking ? '#38bdf8' : '#64748b',
+                transition: 'width 80ms linear'
+              }}
+            />
+          </div>
+
+          {userTranscript && (
+            <p
+              style={{
+                margin: 0,
+                fontSize: '13px',
+                lineHeight: 1.4,
+                color: '#7dd3fc',
+                maxWidth: '520px'
+              }}
+            >
+              You: “{userTranscript}”
+            </p>
+          )}
+
           {caption ? (
             <p
               style={{
@@ -796,6 +1319,37 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           </button>
           <span style={{ fontSize: '12px', color: 'rgba(248, 250, 252, 0.5)' }}>
             {isMuted ? 'Unmute' : 'Mute'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+          <button
+            type="button"
+            onClick={toggleManualCapture}
+            title={isManualRecording ? 'Send recorded voice' : 'Tap to speak & send'}
+            aria-label={isManualRecording ? 'Send recorded voice' : 'Tap to speak & send'}
+            style={{
+              width: '58px',
+              height: '58px',
+              borderRadius: '50%',
+              border: isManualRecording
+                ? '1px solid rgba(56, 189, 248, 0.7)'
+                : '1px solid rgba(255, 255, 255, 0.12)',
+              backgroundColor: isManualRecording
+                ? 'rgba(56, 189, 248, 0.28)'
+                : 'rgba(255, 255, 255, 0.08)',
+              color: isManualRecording ? '#7dd3fc' : '#f8fafc',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              backdropFilter: 'blur(12px)'
+            }}
+          >
+            <Send size={20} />
+          </button>
+          <span style={{ fontSize: '12px', color: 'rgba(248, 250, 252, 0.5)' }}>
+            {isManualRecording ? 'Send' : 'Speak'}
           </span>
         </div>
 

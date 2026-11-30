@@ -13,7 +13,7 @@ const TOOL_CATALOG = {
   systemTool: 'systemTool: getSystemInfo(), getCpuInfo(), getMemoryInfo(), getDiskInfo(), getNetworkInfo()',
   searchTool: 'searchTool: webSearch(query)',
   webSearch: 'searchTool: webSearch(query)',
-  robot: 'robot: getScreenSize(), getMousePos(), moveMouse(x, y), mouseClick(button), typeString(text), keyTap(key), captureScreen(), getActiveWindow()',
+  robot: 'robot: getScreenSize(), getMousePos(), moveMouse(x, y), mouseClick(button), typeString(text), keyTap(key), captureScreen(), getActiveWindow(), runSequence(steps)',
   ghost: 'ghost: listWindows(), inspectElements(hwnd), clickElement(hwnd, name), sendTextBackground(hwnd, text), focusWindow(hwnd)',
   windowsOperator: 'windowsOperator: launchApp(name), pressHotkey(keys), seeScreen(), getActiveWindow(), click(x, y), type(text)',
   playwright: 'playwright: navigate(url), click(selector), type(selector, text), screenshot(path), getContent()',
@@ -61,6 +61,7 @@ const ACTION_TO_TOOL = {
   getClipboard: 'robot',
   setClipboard: 'robot',
   beep: 'robot',
+  runSequence: 'robot',
   listWindows: 'ghost',
   inspectElements: 'ghost',
   launchApp: 'windowsOperator',
@@ -68,32 +69,80 @@ const ACTION_TO_TOOL = {
   seeScreen: 'windowsOperator'
 };
 
-export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null) {
-  const specs = activeToolIds
+export function selectRelevantTools(userPrompt = '', activeToolIds = []) {
+  if (!Array.isArray(activeToolIds) || activeToolIds.length === 0) return [];
+  if (activeToolIds.length <= 4) return activeToolIds;
+
+  const text = String(userPrompt || '').toLowerCase();
+  if (!text.trim()) return activeToolIds;
+
+  const selected = new Set();
+  const addIfEnabled = (...ids) => {
+    for (const id of ids) {
+      if (activeToolIds.includes(id)) selected.add(id);
+    }
+  };
+
+  if (/\b(file|folder|dir|directory|read|write|edit|code|fix|bug|refactor|project|repo|src|test|build|npm|node|python|script|run|command|terminal|process)\b/.test(text)) {
+    addIfEnabled('fsTool', 'shellTool', 'projectTool');
+  }
+  if (/\b(git|commit|diff|branch|status|push|pull|merge|log)\b/.test(text)) {
+    addIfEnabled('gitTool', 'shellTool');
+  }
+  if (/\b(search|web|google|lookup|find online|latest|news|docs|url|http|api|fetch|scrape)\b|https?:\/\//.test(text)) {
+    addIfEnabled('searchTool', 'httpTool', 'webSearch');
+  }
+  if (/\b(browser|chrome|page|site|website|click|login|form|tab|playwright|stagehand)\b|https?:\/\//.test(text)) {
+    addIfEnabled('playwright', 'browserUse', 'stagehand');
+  }
+  if (/\b(app|desktop|window|screen|screenshot|mouse|cursor|click|type|hotkey|key|whatsapp|spotify|notepad|open|launch|focus|robot|ghost|ui)\b/.test(text)) {
+    addIfEnabled('windowsOperator', 'ghost', 'robot');
+  }
+  if (/\b(cpu|ram|memory|disk|system|hardware|network|ip)\b/.test(text)) {
+    addIfEnabled('systemTool');
+  }
+  if (/\b(custom tool|create tool|customtool)\b/.test(text)) {
+    addIfEnabled('customToolManager');
+  }
+
+  if (selected.size === 0) {
+    addIfEnabled('fsTool', 'shellTool', 'searchTool', 'projectTool');
+  }
+  return selected.size > 0 ? activeToolIds.filter((id) => selected.has(id)) : activeToolIds;
+}
+
+export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, userPrompt = '') {
+  const relevantIds = selectRelevantTools(userPrompt, activeToolIds);
+  const specs = relevantIds
     .map((id) => TOOL_CATALOG[id])
     .filter(Boolean);
 
   if (specs.length === 0) {
-    return 'You are Agentic Harness, a fast, helpful AI assistant.';
+    return 'You are Agentic Harness, a fast, concise AI assistant.';
   }
 
-  return [
-    'You are Agentic Harness, a fast autonomous desktop AI assistant.',
+  const hasDesktopUi = relevantIds.some((id) => id === 'robot' || id === 'ghost' || id === 'windowsOperator');
+  const lines = [
+    'You are Agentic Harness, a fast autonomous AI assistant.',
     projectRoot?.path
-      ? `Active project folder: "${projectRoot.path}" (relative paths like "." resolve here).`
-      : 'No project folder is open yet. Use projectTool.askOpenProject() if needed.',
-    'Enabled tools (pass positional array in "params"):',
-    ...specs.map((s) => `- ${s}`),
-    '',
-    'For opening apps (e.g. Chrome), use windowsOperator: {"tool": "windowsOperator", "action": "launchApp", "params": ["chrome"]}.',
-    'For ANY desktop app without a dedicated tool (e.g. WhatsApp, Spotify, Notepad): use windowsOperator/ghost/robot! Example for WhatsApp: 1) launchApp("whatsapp") 2) focusWindow("WhatsApp") 3) pressHotkey("ctrl+f") 4) type("Divyanshu Gupta") 5) keyTap("enter") 6) type("Hii") 7) keyTap("enter"). Always focusWindow() before typing so keys go to the target app, not Agentic Harness.',
-    'For visual screen perception & clicking: call windowsOperator.seeScreen() (returns live screen image with an offscreen 100px/200px pixel coordinate grid + CURSOR(x,y) marker) or ghost.inspectElements() (returns exact UI element x,y coordinates), then robot.moveMouse(x, y) / mouseClick().',
-    'To call a tool, immediately output ONLY:',
-    '```tool_call',
-    '{"tool": "windowsOperator", "action": "launchApp", "params": ["chrome"]}',
-    '```',
-    'Do not write long thoughts before the tool_call. Wait for [Tool Result] before answering.'
-  ].join('\n');
+      ? `Workspace: "${projectRoot.path}"`
+      : 'No workspace open (use projectTool.askOpenProject() if needed).',
+    'Tools ("params" is positional array):',
+    ...specs.map((s) => `- ${s}`)
+  ];
+
+  if (hasDesktopUi) {
+    lines.push(
+      'Desktop UI: batch multi-step actions + onError/onFailed/onSuccess/retries in ONE robot.runSequence([...]) call (e.g. {"tool":"...","action":"...","params":[...],"onFailed":[...]}). Focus target window before typing.'
+    );
+  }
+
+  lines.push(
+    'Call a tool with ONLY:\n```tool_call\n{"tool": "<tool>", "action": "<action>", "params": [...]}\n```',
+    'Never stop halfway or claim completion until you have verified the user goal is achieved. Be concise.'
+  );
+
+  return lines.join('\n');
 }
 
 function coerceXmlParam(val) {
@@ -103,7 +152,7 @@ function coerceXmlParam(val) {
   if ((val.startsWith('[') && val.endsWith(']')) || (val.startsWith('{') && val.endsWith('}'))) {
     try {
       return JSON.parse(val);
-    } catch (_) {}
+    } catch (_) { }
   }
   return val;
 }
@@ -126,10 +175,10 @@ function normalizeParsedCall(tool, action, params) {
     cleanTool === 'webSearch'
       ? 'searchTool'
       : cleanTool === 'robotTool'
-      ? 'robot'
-      : cleanTool === 'ghostTool'
-      ? 'ghost'
-      : cleanTool;
+        ? 'robot'
+        : cleanTool === 'ghostTool'
+          ? 'ghost'
+          : cleanTool;
   let resolvedAction = action ? String(action).replace(/\(\)$/, '').trim() : action;
 
   if (!resolvedAction && resolvedTool.includes('.')) {
@@ -165,8 +214,8 @@ export function parseToolCalls(text) {
   const str = String(text);
   const calls = [];
 
-  // 1. All fenced ```tool_call { ... } ``` or <tool_call>{ ... }</tool_call>
-  const jsonRegex = /```tool_call\s*([\s\S]*?)```|<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/gi;
+  // 1. All fenced ```tool_call / ```json { "tool": ... } ``` or <tool_call>{ ... }</tool_call>
+  const jsonRegex = /```(?:tool_call|json)?\s*([\s\S]*?)```|<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/gi;
   let jm;
   while ((jm = jsonRegex.exec(str)) !== null) {
     const rawJson = (jm[1] || jm[2] || '').trim();
@@ -176,7 +225,22 @@ export function parseToolCalls(text) {
         const call = normalizeParsedCall(parsed.tool, parsed.action, parsed.params);
         if (call) calls.push(call);
       }
-    } catch (_) {}
+    } catch (_) { }
+  }
+
+  // 1b. Bare top-level JSON {"tool": "...", ...} when no fenced/XML blocks matched
+  if (calls.length === 0) {
+    const bareRegex = /\{\s*"tool"\s*:\s*"[^"]+"[\s\S]*?\}/g;
+    let bm;
+    while ((bm = bareRegex.exec(str)) !== null) {
+      try {
+        const parsed = JSON.parse(bm[0]);
+        if (parsed && typeof parsed.tool === 'string') {
+          const call = normalizeParsedCall(parsed.tool, parsed.action, parsed.params);
+          if (call) calls.push(call);
+        }
+      } catch (_) { }
+    }
   }
 
   // 2. All XML <tool_call><function=NAME>...</function>(</tool_call> optional)

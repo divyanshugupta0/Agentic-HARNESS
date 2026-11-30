@@ -1,7 +1,17 @@
 const express = require('express');
 const { routeModelRequest, streamModelRequest, fetchProviderModels } = require('../services/modelRouter');
+const { transcribeWavBase64 } = require('../../../agentic-harness/src/tools/localStt');
 
 const router = express.Router();
+
+function formatRouteError(error, fallback) {
+  const base = error?.message || fallback;
+  const causeDetail = error?.cause?.code || error?.cause?.message;
+  if (causeDetail && !base.includes(causeDetail)) {
+    return `${base} (${causeDetail})`;
+  }
+  return base;
+}
 
 /**
  * POST /api/models
@@ -19,7 +29,7 @@ router.post('/models', async (req, res) => {
     const status = Number.isInteger(error.status) ? error.status : 400;
     return res.status(status).json({
       success: false,
-      error: error.message || 'Failed to fetch provider models'
+      error: formatRouteError(error, 'Failed to fetch provider models')
     });
   }
 });
@@ -75,8 +85,25 @@ router.post('/chat/stream', async (req, res) => {
     res.write(`data: ${JSON.stringify({ done: true, model: result.model, endpoint: result.endpoint })}\n\n`);
     return res.end();
   } catch (error) {
-    res.write(`data: ${JSON.stringify({ error: error.message || 'Model stream failed' })}\n\n`);
+    res.write(`data: ${JSON.stringify({ error: formatRouteError(error, 'Model stream failed') })}\n\n`);
     return res.end();
+  }
+});
+
+/**
+ * POST /api/audio/transcribe-local
+ * Transcribes a base64-encoded PCM WAV locally using Windows System.Speech.
+ */
+router.post('/audio/transcribe-local', async (req, res) => {
+  try {
+    const { wavBase64 } = req.body || {};
+    const result = await transcribeWavBase64(wavBase64);
+    return res.status(result.success ? 200 : 400).json(result);
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: formatRouteError(error, 'Local speech transcription failed')
+    });
   }
 });
 

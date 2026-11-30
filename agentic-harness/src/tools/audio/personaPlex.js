@@ -91,21 +91,52 @@ class KyutaiPocketTTSEngine {
             hardware: 'CPU-SIMD'
           });
         } else {
-          // Graceful fallback to PowerShell SAPI if python has an issue
-          console.warn('[Kyutai Pocket TTS] Python synthesizer warning, falling back to OneCore:', errorOutput);
-          const safeText = text.replace(/"/g, '`"');
+          // Graceful fallback to Windows System.Speech WAV synthesis (playable in renderer with barge-in & onended)
+          console.warn('[Kyutai Pocket TTS] Python synthesizer warning, falling back to Windows System.Speech WAV:', errorOutput);
+          const os = require('os');
+          const fs = require('fs');
+          const wavPath = path.join(os.tmpdir(), `agy-tts-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.wav`);
+          const b64Text = Buffer.from(String(text || ''), 'utf8').toString('base64');
+          const rate = Number.isFinite(Number(voiceOptions.rate)) ? Math.max(-10, Math.min(10, Number(voiceOptions.rate))) : 1;
           const psScript = `
-            Add-Type -AssemblyName System.Speech;
-            $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer;
-            $synth.Speak("${safeText}");
+            $ProgressPreference = 'SilentlyContinue'
+            Add-Type -AssemblyName System.Speech
+            $txt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${b64Text}'))
+            $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+            $synth.Rate = ${rate}
+            $synth.SetOutputToWaveFile('${wavPath.replace(/'/g, "''")}')
+            $synth.Speak($txt)
+            $synth.Dispose()
           `;
-          const ps = spawn('powershell.exe', ['-NoProfile', '-Command', psScript]);
-          resolve({
-            success: true,
-            process: ps,
-            audioBase64: null,
-            voice: 'System.Speech',
-            engine: 'kyutai-pocket-tts'
+          const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+          const ps = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+            windowsHide: true
+          });
+          ps.on('close', () => {
+            try {
+              if (fs.existsSync(wavPath)) {
+                const wavB64 = fs.readFileSync(wavPath).toString('base64');
+                fs.promises.unlink(wavPath).catch(() => {});
+                if (wavB64) {
+                  return resolve({
+                    success: true,
+                    audioBase64: wavB64,
+                    mimeType: 'audio/wav',
+                    voice: 'System.Speech',
+                    engine: 'windows-sapi'
+                  });
+                }
+              }
+            } catch (_) {}
+            resolve({
+              success: false,
+              audioBase64: null,
+              voice: 'System.Speech',
+              engine: 'windows-sapi'
+            });
+          });
+          ps.on('error', () => {
+            resolve({ success: false, audioBase64: null });
           });
         }
       });
@@ -363,9 +394,9 @@ class PersonaPlexSession extends EventEmitter {
           text,
           state: this.state,
           audioBase64,
-          mimeType: 'audio/mp3',
+          mimeType: synthRes.mimeType || 'audio/mp3',
           voice: voiceName,
-          engine: 'kyutai-pocket-tts',
+          engine: synthRes.engine || 'kyutai-pocket-tts',
           hardware: this.hardware.recommendedEngine
         });
       } else {

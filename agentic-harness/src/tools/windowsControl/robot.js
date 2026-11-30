@@ -562,6 +562,226 @@ async function beep(freq = 750, duration = 200) {
   return { success: true, freq, duration };
 }
 
+let nestedExecutor = null;
+
+function setNestedExecutor(executorFn) {
+  nestedExecutor = typeof executorFn === 'function' ? executorFn : null;
+}
+
+function getByPath(obj, pathStr) {
+  if (!obj || typeof pathStr !== 'string') return undefined;
+  return pathStr.split('.').reduce((acc, key) => (acc == null ? undefined : acc[key]), obj);
+}
+
+function evaluateStepCondition(condition, context) {
+  if (condition === undefined || condition === null || condition === 'always') return true;
+  if (typeof condition === 'boolean') return condition;
+  if (typeof condition === 'string') {
+    const c = condition.trim();
+    if (c === 'onSuccess' || c === 'prev.success') return Boolean(context.prev?.recovered ?? context.prev?.success);
+    if (c === 'onError' || c === 'onFailed' || c === 'onFail' || c === 'prev.failed' || c === 'prev.error') {
+      return Boolean(context.prev && !(context.prev.recovered ?? context.prev.success));
+    }
+    return Boolean(getByPath(context, c));
+  }
+  if (typeof condition === 'object') {
+    const val = condition.path ? getByPath(context, condition.path) : context.prev?.result;
+    if ('equals' in condition) return val === condition.equals;
+    if ('notEquals' in condition) return val !== condition.notEquals;
+    if ('includes' in condition) return String(val ?? '').toLowerCase().includes(String(condition.includes).toLowerCase());
+    if ('notIncludes' in condition) return !String(val ?? '').toLowerCase().includes(String(condition.notIncludes).toLowerCase());
+    if ('truthy' in condition) return Boolean(getByPath(context, condition.truthy));
+    if ('falsy' in condition) return !getByPath(context, condition.falsy);
+  }
+  return true;
+}
+
+function isStepResultFailure(rawResult) {
+  if (!rawResult || typeof rawResult !== 'object') return false;
+  if (rawResult.success === false || rawResult.ok === false || rawResult.found === false) return true;
+  return false;
+}
+
+function stripLargeImages(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(stripLargeImages);
+  const copy = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === 'string' && v.length > 500 && ['base64', 'imageBase64', 'screenshot', 'dataUrl'].includes(k)) {
+      copy[k] = `[image omitted (${v.length} chars)]`;
+    } else {
+      copy[k] = v;
+    }
+  }
+  return copy;
+}
+
+/**
+ * Execute a nested sequence of tool steps with error, failure, retry, and conditional branching.
+ * @param {Array<Object>|Object} stepsInput
+ * @param {Object} [options]
+ */
+async function runSequence(stepsInput, options = {}, _state = { depth: 0, count: 0, lastImage: null }) {
+  const MAX_DEPTH = 8;
+  const MAX_STEPS = 60;
+  if (_state.depth > MAX_DEPTH) {
+    return { success: false, error: `Maximum nested tool depth (${MAX_DEPTH}) exceeded.`, results: [] };
+  }
+
+  const steps = Array.isArray(stepsInput)
+    ? stepsInput
+    : Array.isArray(stepsInput?.steps)
+    ? stepsInput.steps
+    : [];
+  const opts = !Array.isArray(stepsInput) && stepsInput && typeof stepsInput === 'object' ? { ...stepsInput, ...options } : options;
+  const stopOnError = opts.stopOnError !== false;
+
+  const results = [];
+  let prev = null;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    if (_state.count >= MAX_STEPS) {
+      return {
+        success: false,
+        error: `Maximum nested step count (${MAX_STEPS}) exceeded.`,
+        results,
+        ...(_state.lastImage || {})
+      };
+    }
+
+    const step = steps[i];
+    if (!step || typeof step !== 'object') continue;
+
+    const cond = step.when ?? step.condition;
+    if (!evaluateStepCondition(cond, { prev, results })) {
+      const skipped = { step: i, tool: step.tool || 'robot', action: step.action || 'unknown', skipped: true, success: true };
+      results.push(skipped);
+      continue;
+    }
+
+    _state.count += 1;
+
+    // Built-in wait/sleep shorthand
+    if (step.action === 'wait' || step.action === 'sleep' || typeof step.waitMs === 'number') {
+      const ms = Math.min(Math.max(Number(step.waitMs ?? step.params?.[0] ?? 200) || 0, 0), 15000);
+      await new Promise((r) => setTimeout(r, ms));
+      prev = { step: i, tool: 'robot', action: 'wait', success: true, result: { waitedMs: ms } };
+      results.push(prev);
+      continue;
+    }
+
+    const toolName = step.tool || 'robot';
+    const actionName = step.action;
+    const params = Array.isArray(step.params) ? step.params : step.params !== undefined ? [step.params] : [];
+    const maxRetries = Math.min(Math.max(Number(step.retries) || 0, 0), 5);
+    const retryDelayMs = Math.min(Math.max(Number(step.retryDelayMs) || 250, 0), 5000);
+
+    let stepSuccess = false;
+    let stepResult = null;
+    let stepError = null;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      try {
+        if (toolName === 'robot' && actionName === 'runSequence') {
+          const nestedRes = await runSequence(params[0], params[1] || {}, {
+            depth: _state.depth + 1,
+            count: _state.count,
+            lastImage: _state.lastImage
+          });
+          _state.count = Math.max(_state.count, nestedRes._totalSteps || _state.count);
+          stepResult = nestedRes;
+          stepSuccess = nestedRes.success !== false;
+          if (!stepSuccess) stepError = nestedRes.error || 'Nested sequence failed';
+        } else if (nestedExecutor) {
+          const execRes = await nestedExecutor(toolName, actionName, params);
+          stepResult = execRes?.result ?? execRes;
+          stepSuccess = execRes?.success !== false && !isStepResultFailure(stepResult);
+          if (!stepSuccess) {
+            stepError = execRes?.error || stepResult?.error || (stepResult?.found === false ? `${toolName}.${actionName} returned found: false` : `${toolName}.${actionName} failed`);
+          }
+        } else if (toolName === 'robot' && typeof module.exports[actionName] === 'function') {
+          stepResult = await module.exports[actionName](...params);
+          stepSuccess = !isStepResultFailure(stepResult);
+          if (!stepSuccess) stepError = stepResult?.error || `${actionName} failed`;
+        } else {
+          throw new Error(`Nested executor unavailable for ${toolName}.${actionName}`);
+        }
+      } catch (err) {
+        stepSuccess = false;
+        stepError = err?.message || String(err);
+      }
+
+      if (stepSuccess) break;
+      if (attempt < maxRetries && retryDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, retryDelayMs));
+      }
+    }
+
+    if (stepResult && typeof stepResult === 'object') {
+      const b64 = stepResult.base64 || stepResult.imageBase64 || stepResult.screenshot;
+      if (typeof b64 === 'string' && b64.length > 100) {
+        _state.lastImage = { screenshot: b64, mimeType: stepResult.mimeType || 'image/png' };
+      }
+    }
+
+    const entry = {
+      step: i,
+      tool: toolName,
+      action: actionName,
+      success: stepSuccess,
+      ...(stepSuccess ? { result: stripLargeImages(stepResult) } : { error: stepError, ...(stepResult ? { result: stripLargeImages(stepResult) } : {}) })
+    };
+
+    const failBranch = step.onError || step.onFailed || step.onFail;
+    if (!stepSuccess && Array.isArray(failBranch) && failBranch.length > 0) {
+      const branchRes = await runSequence(
+        failBranch,
+        { stopOnError },
+        { depth: _state.depth + 1, count: _state.count, lastImage: _state.lastImage }
+      );
+      entry.onError = branchRes;
+      stepSuccess = branchRes.success !== false;
+      entry.recovered = stepSuccess;
+    } else if (stepSuccess && Array.isArray(step.onSuccess) && step.onSuccess.length > 0) {
+      const branchRes = await runSequence(
+        step.onSuccess,
+        { stopOnError },
+        { depth: _state.depth + 1, count: _state.count, lastImage: _state.lastImage }
+      );
+      entry.onSuccess = branchRes;
+      if (branchRes.success === false) {
+        stepSuccess = false;
+        entry.error = branchRes.error || 'onSuccess branch failed';
+      }
+    }
+
+    prev = entry;
+    results.push(entry);
+
+    if (!stepSuccess && !step.continueOnError && stopOnError) {
+      return {
+        success: false,
+        stoppedAtStep: i,
+        error: entry.error || stepError || `Step ${i} (${toolName}.${actionName}) failed`,
+        results,
+        ...(_state.lastImage || {})
+      };
+    }
+
+    const delayMs = Number(step.delayMs ?? step.waitAfterMs ?? 0);
+    if (delayMs > 0) {
+      await new Promise((r) => setTimeout(r, Math.min(delayMs, 10000)));
+    }
+  }
+
+  return {
+    success: true,
+    executedSteps: results.length,
+    results,
+    ...(_state.lastImage || {})
+  };
+}
+
 module.exports = {
   // Screen
   getScreenSize,
@@ -586,6 +806,10 @@ module.exports = {
   getClipboard,
   setClipboard,
   beep,
+
+  // Nested & conditional sequence execution
+  runSequence,
+  setNestedExecutor,
 
   // Driver metadata
   driver: nativeRobot ? 'native-robotjs' : 'windows-powershell-win32',

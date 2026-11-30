@@ -366,15 +366,25 @@ function normalizeFetchedModels(type, providerName, payload) {
     return raw
       .filter((m) =>
         Array.isArray(m.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('generateContent')
+        (m.supportedGenerationMethods.includes('generateContent') ||
+          m.supportedGenerationMethods.includes('bidiGenerateContent'))
       )
       .map((m) => {
         const id = String(m.name || '').replace(/^models\//, '');
+        const isLiveOnly =
+          !m.supportedGenerationMethods.includes('generateContent') &&
+          m.supportedGenerationMethods.includes('bidiGenerateContent');
         return {
           id,
           name: m.displayName || id,
           context: formatTokenLimit(m.inputTokenLimit),
-          tag: id.includes('flash') ? 'Fast' : id.includes('pro') ? 'Pro' : 'Gemini',
+          tag: isLiveOnly
+            ? 'Live Audio'
+            : id.includes('flash')
+            ? 'Fast'
+            : id.includes('pro')
+            ? 'Pro'
+            : 'Gemini',
           provider: providerName
         };
       })
@@ -419,22 +429,41 @@ function normalizeFetchedModels(type, providerName, payload) {
 
 async function fetchProviderModels({ provider }, fetchImpl = fetch) {
   const target = buildModelsRequest(provider);
-  const response = await fetchImpl(target.url, {
-    method: 'GET',
-    headers: target.headers,
-    signal: AbortSignal.timeout(15000)
-  });
+  const fetchPage = async (url) => {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers: target.headers,
+      signal: AbortSignal.timeout(15000)
+    });
 
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const upstreamMsg =
-      payload?.error?.message ||
-      payload?.error ||
-      payload?.message ||
-      `Failed to fetch models from ${target.type} (HTTP ${response.status})`;
-    const err = new Error(typeof upstreamMsg === 'string' ? upstreamMsg : JSON.stringify(upstreamMsg));
-    err.status = response.status;
-    throw err;
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const upstreamMsg =
+        payload?.error?.message ||
+        payload?.error ||
+        payload?.message ||
+        `Failed to fetch models from ${target.type} (HTTP ${response.status})`;
+      const err = new Error(typeof upstreamMsg === 'string' ? upstreamMsg : JSON.stringify(upstreamMsg));
+      err.status = response.status;
+      throw err;
+    }
+    return payload;
+  };
+
+  const payload = await fetchPage(target.url);
+
+  if (target.type === 'gemini' && payload?.nextPageToken) {
+    const allModels = Array.isArray(payload.models) ? [...payload.models] : [];
+    let pageToken = payload.nextPageToken;
+    for (let page = 0; page < 10 && pageToken; page += 1) {
+      const sep = target.url.includes('?') ? '&' : '?';
+      const nextPayload = await fetchPage(`${target.url}${sep}pageToken=${encodeURIComponent(pageToken)}`);
+      if (Array.isArray(nextPayload?.models)) {
+        allModels.push(...nextPayload.models);
+      }
+      pageToken = nextPayload?.nextPageToken || null;
+    }
+    payload.models = allModels;
   }
 
   return normalizeFetchedModels(target.type, provider.name || target.type, payload);

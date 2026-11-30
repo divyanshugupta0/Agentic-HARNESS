@@ -19,7 +19,8 @@ function createApp({ config, passport, sessionStore, users, desktopAuth }) {
   app.use(helmet());
   app.use(cors({
     origin: (origin, callback) => {
-      if (!origin || origin === 'null' || origin.startsWith('file://') || origin === config.frontendUrl) {
+      const isLoopback = !config.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin || '');
+      if (!origin || origin === 'null' || origin.startsWith('file://') || origin === config.frontendUrl || isLoopback) {
         return callback(null, true);
       }
       return callback(new Error('Not allowed by CORS'));

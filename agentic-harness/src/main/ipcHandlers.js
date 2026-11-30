@@ -6,6 +6,7 @@ const path = require('node:path');
 const { BaseAgent } = require('../agents/baseAgent');
 const { MemoryStore } = require('../memory/memoryStore');
 const { readFile, writeFile } = require('../tools/fsTool');
+const { transcribeWavBase64 } = require('../tools/localStt');
 const { createSocialLoginHandler } = require('./socialLogin');
 const { createAuthenticatedSessionVerifier } = require('./authSession');
 const {
@@ -740,6 +741,14 @@ function registerHandlers() {
   ipcMain.handle('liveAudio:status', async () => {
     try {
       return { success: true, ...personaPlex.getStatus() };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('liveAudio:transcribeWav', async (_event, { wavBase64 } = {}) => {
+    try {
+      return await transcribeWavBase64(wavBase64);
     } catch (err) {
       return { success: false, error: err.message };
     }

@@ -9,9 +9,56 @@ import { fileService } from './fileService.js';
 import { createDiagnostic, ERROR_CATEGORIES } from '../utils/diagnostics.js';
 import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../utils/toolLoop.js';
 
-const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3002').replace(/\/$/, '');
+const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 const CHAT_STORAGE_KEY = 'agentic_harness_conversations';
 const ACTIVE_CONV_KEY = 'agentic_harness_active_conv';
+
+const TRANSIENT_ERROR_PATTERN = /high demand|spikes in demand|try again later|overloaded|rate limit|too many requests|temporarily unavailable|resource exhausted|service unavailable|capacity/i;
+
+function isTransientModelError(err, status = 0) {
+  if ([429, 502, 503, 504, 529].includes(Number(status))) return true;
+  const msg = String(err?.message || err || '');
+  return TRANSIENT_ERROR_PATTERN.test(msg);
+}
+
+function sleepWithAbort(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function compactLoopMessages(loopMessages, protectedPrefixCount, maxChars = 28000) {
+  const totalChars = () => loopMessages.reduce((sum, m) => sum + String(m?.content || '').length, 0);
+  if (totalChars() <= maxChars) return;
+
+  // Compact older tool-result messages while keeping system/history prefix and last 2 turns intact
+  const protectedTailStart = Math.max(protectedPrefixCount, loopMessages.length - 4);
+  for (let i = protectedPrefixCount; i < protectedTailStart; i += 1) {
+    const msg = loopMessages[i];
+    if (
+      msg?.role === 'user' &&
+      typeof msg.content === 'string' &&
+      msg.content.startsWith('[Tool Result') &&
+      msg.content.length > 350
+    ) {
+      const firstLine = msg.content.split('\n')[0];
+      msg.content = `${firstLine}\n[compacted ${msg.content.length} chars]`;
+      if (totalChars() <= maxChars) break;
+    }
+  }
+}
 
 class ChatService {
   constructor() {
@@ -200,21 +247,31 @@ class ChatService {
         await api.send('project:set-cwd', { path: activeProject.path }).catch(() => {});
       }
 
-      const baseHistory = conv.messages
+      const recentMessages = conv.messages
         .filter((m) => !m.isExecuting && !m.isError && m.content)
-        .slice(-16)
-        .map((m) => ({
+        .slice(-8);
+
+      const baseHistory = recentMessages.map((m, idx) => {
+        const isOlder = idx < recentMessages.length - 2;
+        const text = String(m.content || '');
+        const compacted = isOlder && text.length > 1200
+          ? `${text.slice(0, 1000)}\n...[earlier message compacted]`
+          : text;
+        return {
           role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content
-        }));
+          content: compacted
+        };
+      });
 
       const loopMessages = [
-        { role: 'system', content: buildToolSystemPrompt(tools, activeProject) },
+        { role: 'system', content: buildToolSystemPrompt(tools, activeProject, content) },
         ...baseHistory
       ];
+      const protectedPrefixCount = loopMessages.length;
 
-      const maxToolTurns = 10;
+      const maxToolTurns = 15;
       let pendingTurnImages = [];
+      let emptyResponseRetries = 0;
 
       for (let turn = 0; turn < maxToolTurns; turn++) {
         if (abortController.signal.aborted) break;
@@ -229,73 +286,157 @@ class ChatService {
             content: 'Provide your final answer to the user now based on the tool results above. Do not emit any more tool_call blocks.'
           });
         }
-        const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: abortController.signal,
-          body: JSON.stringify({
-            provider: {
-              type: target.provider.type,
-              baseURL: target.provider.baseURL,
-              apiKey: target.apiKey
-            },
-            model: target.model.id,
-            messages: loopMessages,
-            images: turnImages,
-            files: turn === 0 ? files : []
-          })
-        });
-
-        if (!response.ok) {
-          const errPayload = await response.json().catch(() => ({}));
-          throw new Error(errPayload.error || `Model request failed with HTTP ${response.status}`);
-        }
 
         let turnRawText = '';
         let turnThinkingText = '';
-        let turnThinkingBlock = null;
-        let turnTextBlock = null;
+        const maxTransientRetries = 5;
 
-        const ensureThinkingBlock = () => {
-          if (!turnThinkingBlock) {
-            turnThinkingBlock = { type: 'thinking', text: '' };
-            assistantMessage.blocks.push(turnThinkingBlock);
-          }
-          return turnThinkingBlock;
-        };
+        for (let attempt = 0; ; attempt++) {
+          let turnThinkingBlock = null;
+          let turnTextBlock = null;
+          const blockCountBeforeAttempt = assistantMessage.blocks.length;
+          let responseStatus = 0;
 
-        const ensureTextBlock = () => {
-          if (!turnTextBlock) {
-            turnTextBlock = { type: 'text', text: '' };
-            assistantMessage.blocks.push(turnTextBlock);
-          }
-          return turnTextBlock;
-        };
+          const ensureThinkingBlock = () => {
+            if (!turnThinkingBlock) {
+              turnThinkingBlock = { type: 'thinking', text: '' };
+              assistantMessage.blocks.push(turnThinkingBlock);
+            }
+            return turnThinkingBlock;
+          };
 
-        if (response.body && typeof response.body.getReader === 'function') {
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
+          const ensureTextBlock = () => {
+            if (!turnTextBlock) {
+              turnTextBlock = { type: 'text', text: '' };
+              assistantMessage.blocks.push(turnTextBlock);
+            }
+            return turnTextBlock;
+          };
 
-          const syncTurnOutput = (text) => {
-            const openIdx = text.indexOf('<think>');
-            let visible = text;
-            if (openIdx !== -1) {
-              const closeIdx = text.indexOf('</think>', openIdx + 7);
-              if (closeIdx === -1) {
-                const t = stripToolCallBlocks(text.slice(openIdx + 7));
-                if (t) ensureThinkingBlock().text = t;
-                visible = text.slice(0, openIdx);
-              } else {
-                const t = stripToolCallBlocks(text.slice(openIdx + 7, closeIdx));
-                if (t) ensureThinkingBlock().text = t;
-                visible = (text.slice(0, openIdx) + text.slice(closeIdx + 8)).trimStart();
+          try {
+            turnRawText = '';
+            turnThinkingText = '';
+
+            const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: abortController.signal,
+              body: JSON.stringify({
+                provider: {
+                  type: target.provider.type,
+                  baseURL: target.provider.baseURL,
+                  apiKey: target.apiKey
+                },
+                model: target.model.id,
+                messages: loopMessages,
+                images: turnImages,
+                files: turn === 0 ? files : []
+              })
+            });
+            responseStatus = response.status;
+
+            if (!response.ok) {
+              const errPayload = await response.json().catch(() => ({}));
+              const err = new Error(errPayload.error || `Model request failed with HTTP ${response.status}`);
+              err.status = response.status;
+              throw err;
+            }
+
+            if (response.body && typeof response.body.getReader === 'function') {
+              const reader = response.body.getReader();
+              const decoder = new TextDecoder();
+              let buffer = '';
+
+              const syncTurnOutput = (text) => {
+                const openIdx = text.indexOf('<think>');
+                let visible = text;
+                if (openIdx !== -1) {
+                  const closeIdx = text.indexOf('</think>', openIdx + 7);
+                  if (closeIdx === -1) {
+                    const t = stripToolCallBlocks(text.slice(openIdx + 7));
+                    if (t) ensureThinkingBlock().text = t;
+                    visible = text.slice(0, openIdx);
+                  } else {
+                    const t = stripToolCallBlocks(text.slice(openIdx + 7, closeIdx));
+                    if (t) ensureThinkingBlock().text = t;
+                    visible = (text.slice(0, openIdx) + text.slice(closeIdx + 8)).trimStart();
+                  }
+                }
+                const cleanVisible = stripToolCallBlocks(visible);
+                if (cleanVisible) {
+                  ensureTextBlock().text = cleanVisible;
+                }
+                assistantMessage.content = assistantMessage.blocks
+                  .filter((b) => b.type === 'text')
+                  .map((b) => b.text)
+                  .join('\n\n');
+                assistantMessage.thinking = assistantMessage.blocks
+                  .filter((b) => b.type === 'thinking')
+                  .map((b) => b.text)
+                  .join('\n\n');
+              };
+
+              while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+
+                const lines = buffer.split(/\r?\n/);
+                buffer = lines.pop() || '';
+
+                for (const rawLine of lines) {
+                  const line = rawLine.trim();
+                  if (!line.startsWith('data:')) continue;
+                  const jsonStr = line.slice(5).trim();
+                  if (!jsonStr) continue;
+
+                  const evt = JSON.parse(jsonStr);
+                  if (evt.error) throw new Error(evt.error);
+                  if (evt.thinkingDelta) {
+                    turnThinkingText += evt.thinkingDelta;
+                    const cleanThink = stripToolCallBlocks(turnThinkingText);
+                    if (cleanThink) {
+                      ensureThinkingBlock().text = cleanThink;
+                      assistantMessage.thinking = assistantMessage.blocks
+                        .filter((b) => b.type === 'thinking')
+                        .map((b) => b.text)
+                        .join('\n\n');
+                    }
+                    if (onUpdate) onUpdate(conv);
+                  }
+                  if (evt.delta) {
+                    turnRawText += evt.delta;
+                    syncTurnOutput(turnRawText);
+                    if (onUpdate) onUpdate(conv);
+                  }
+                }
+              }
+            } else {
+              const result = await response.json().catch(() => ({}));
+              if (!result.success) throw new Error(result.error || 'Model request failed');
+              turnRawText = result.content || '';
+              const clean = stripToolCallBlocks(turnRawText);
+              if (clean) {
+                ensureTextBlock().text = clean;
+                assistantMessage.content = assistantMessage.blocks
+                  .filter((b) => b.type === 'text')
+                  .map((b) => b.text)
+                  .join('\n\n');
               }
             }
-            const cleanVisible = stripToolCallBlocks(visible);
-            if (cleanVisible) {
-              ensureTextBlock().text = cleanVisible;
+
+            break;
+          } catch (attemptErr) {
+            if (attemptErr?.name === 'AbortError' || abortController.signal.aborted) {
+              throw attemptErr;
             }
+            const errStatus = attemptErr?.status || responseStatus;
+            if (!isTransientModelError(attemptErr, errStatus) || attempt >= maxTransientRetries) {
+              throw attemptErr;
+            }
+
+            // Roll back any partial blocks from the failed attempt before retrying this exact turn
+            assistantMessage.blocks.length = blockCountBeforeAttempt;
             assistantMessage.content = assistantMessage.blocks
               .filter((b) => b.type === 'text')
               .map((b) => b.text)
@@ -304,61 +445,18 @@ class ChatService {
               .filter((b) => b.type === 'thinking')
               .map((b) => b.text)
               .join('\n\n');
-          };
+            if (onUpdate) onUpdate(conv);
 
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-
-            const lines = buffer.split(/\r?\n/);
-            buffer = lines.pop() || '';
-
-            for (const rawLine of lines) {
-              const line = rawLine.trim();
-              if (!line.startsWith('data:')) continue;
-              const jsonStr = line.slice(5).trim();
-              if (!jsonStr) continue;
-
-              const evt = JSON.parse(jsonStr);
-              if (evt.error) throw new Error(evt.error);
-              if (evt.thinkingDelta) {
-                turnThinkingText += evt.thinkingDelta;
-                const cleanThink = stripToolCallBlocks(turnThinkingText);
-                if (cleanThink) {
-                  ensureThinkingBlock().text = cleanThink;
-                  assistantMessage.thinking = assistantMessage.blocks
-                    .filter((b) => b.type === 'thinking')
-                    .map((b) => b.text)
-                    .join('\n\n');
-                }
-                if (onUpdate) onUpdate(conv);
-              }
-              if (evt.delta) {
-                turnRawText += evt.delta;
-                syncTurnOutput(turnRawText);
-                if (onUpdate) onUpdate(conv);
-              }
-            }
-          }
-        } else {
-          const result = await response.json().catch(() => ({}));
-          if (!result.success) throw new Error(result.error || 'Model request failed');
-          turnRawText = result.content || '';
-          const clean = stripToolCallBlocks(turnRawText);
-          if (clean) {
-            ensureTextBlock().text = clean;
-            assistantMessage.content = assistantMessage.blocks
-              .filter((b) => b.type === 'text')
-              .map((b) => b.text)
-              .join('\n\n');
+            const backoffMs = Math.min(2000 * Math.pow(2, attempt), 25000) + Math.floor(Math.random() * 500);
+            await sleepWithAbort(backoffMs, abortController.signal);
           }
         }
 
         const rawCalls = parseToolCalls(turnRawText);
         const toolCalls = rawCalls.length > 0 ? rawCalls : parseToolCalls(turnThinkingText);
         if (toolCalls.length === 0) {
-          if (!assistantMessage.content && !isFinalSynthesisTurn) {
+          if (!assistantMessage.content && !isFinalSynthesisTurn && emptyResponseRetries < 2) {
+            emptyResponseRetries += 1;
             if (turnImages.length > 0 && !turnRawText && !turnThinkingText) {
               loopMessages.push({
                 role: 'user',
@@ -366,13 +464,11 @@ class ChatService {
               });
               continue;
             }
-            if (turnThinkingText) {
-              loopMessages.push({
-                role: 'user',
-                content: 'Output ONLY your ```tool_call JSON block or your concise final answer now.'
-              });
-              continue;
-            }
+            loopMessages.push({
+              role: 'user',
+              content: 'You have not completed or answered the user request yet. Output your next ```tool_call JSON block to continue completing the task, or your concise final answer if the task is completely finished.'
+            });
+            continue;
           }
           break;
         }
@@ -398,19 +494,23 @@ class ChatService {
             return '[Tool Result for projectTool.askOpenProject]\nDisplayed an "Open Project" button below your message.';
           }
 
+          const argPreview = JSON.stringify(toolCall.params || []).slice(1, -1);
+          const shortArgs = argPreview.length > 60 ? `${argPreview.slice(0, 57)}...` : argPreview;
           const toolBlock = {
             type: 'tool',
-            label: `${toolCall.tool}.${toolCall.action}(${JSON.stringify(toolCall.params).slice(1, -1)})`,
+            label: `${toolCall.tool}.${toolCall.action}(${shortArgs})`,
             status: 'running'
           };
           assistantMessage.blocks.push(toolBlock);
           assistantMessage.executionSteps.push(toolBlock.label);
           if (onUpdate) onUpdate(conv);
 
+          const startedAt = Date.now();
           const toolRes = await api.send('tool:execute', toolCall).catch((e) => ({
             success: false,
             error: e.message
           }));
+          const elapsedMs = toolRes?.durationMs ?? (Date.now() - startedAt);
 
           const rawResult = toolRes?.result ?? toolRes;
           if (toolRes?.success && rawResult && typeof rawResult === 'object') {
@@ -437,12 +537,17 @@ class ChatService {
                 return val;
               })
             : `Error: ${toolRes?.error || 'Tool execution failed'}`;
-          const resultSummary = sanitizedPayload.length > 6000
-            ? `${sanitizedPayload.slice(0, 4500)}\n...[truncated]...\n${sanitizedPayload.slice(-1000)}`
+          const resultSummary = sanitizedPayload.length > 3500
+            ? `${sanitizedPayload.slice(0, 2500)}\n...[truncated]...\n${sanitizedPayload.slice(-800)}`
             : sanitizedPayload;
 
-          toolBlock.status = toolRes?.success ? 'ok' : 'failed';
-          toolBlock.label = `${toolCall.tool}.${toolCall.action} → ${toolRes?.success ? 'ok' : 'failed'}`;
+          const nestedCount =
+            toolCall.tool === 'robot' && toolCall.action === 'runSequence' && Array.isArray(rawResult?.results)
+              ? ` [${rawResult.results.length} steps]`
+              : '';
+          const stepOk = Boolean(toolRes?.success) && !(rawResult && typeof rawResult === 'object' && rawResult.success === false);
+          toolBlock.status = stepOk ? 'ok' : 'failed';
+          toolBlock.label = `${toolCall.tool}.${toolCall.action}(${shortArgs})${nestedCount} → ${stepOk ? 'ok' : 'failed'} (${elapsedMs}ms)`;
           assistantMessage.executionSteps[assistantMessage.executionSteps.length - 1] = toolBlock.label;
           if (onUpdate) onUpdate(conv);
 
@@ -477,6 +582,7 @@ class ChatService {
           role: 'user',
           content: toolResultSummaries.join('\n\n')
         });
+        compactLoopMessages(loopMessages, protectedPrefixCount);
       }
 
       this.activeAbortController = null;
@@ -484,7 +590,7 @@ class ChatService {
       if (!assistantMessage.content) {
         const fallback =
           assistantMessage.executionSteps.length > 0
-            ? `Completed:\n${assistantMessage.executionSteps.map((s) => `- ${s}`).join('\n')}`
+            ? `Task stopped before a final response was returned. Executed steps:\n${assistantMessage.executionSteps.map((s) => `- ${s}`).join('\n')}`
             : '(No response returned by model)';
         assistantMessage.content = fallback;
         assistantMessage.blocks.push({ type: 'text', text: fallback });

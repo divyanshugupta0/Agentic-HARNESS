@@ -88,8 +88,8 @@ const TOOL_SCHEMAS = [
   {
     id: 'robot',
     name: 'Windows Desktop Automation (Robot.js)',
-    description: 'Mouse movement and clicks, keyboard typing, key shortcuts, screenshots, and active window control.',
-    actions: ['getScreenSize', 'getMousePos', 'moveMouse', 'moveMouseSmooth', 'mouseClick', 'dragMouse', 'mouseScroll', 'typeString', 'keyTap', 'captureScreen', 'getActiveWindow', 'getClipboard', 'setClipboard', 'beep']
+    description: 'Mouse movement and clicks, keyboard typing, key shortcuts, screenshots, active window control, and nested conditional sequences (runSequence).',
+    actions: ['getScreenSize', 'getMousePos', 'moveMouse', 'moveMouseSmooth', 'mouseClick', 'dragMouse', 'mouseScroll', 'typeString', 'keyTap', 'captureScreen', 'getActiveWindow', 'getClipboard', 'setClipboard', 'beep', 'runSequence']
   },
   {
     id: 'systemTool',
@@ -118,7 +118,7 @@ const TOOL_SCHEMAS = [
   {
     id: 'windowsOperator',
     name: 'Full Windows Human Operator',
-    description: 'Complete human-like desktop access: smooth mouse, double-click, right-click, drag & drop, typing, system hotkeys (Win+R, Alt+Tab, Ctrl+C/V/S, Alt+F4), app launching/closing, screen perception, and voice.',
+    description: 'Complete human-like desktop access: smooth mouse, double-click, right-click, drag & drop, typing, system hotkeys (Win+R, Alt+Tab, Ctrl+C/V/S, Alt+F4), app launching/closing, text-only UIA+OCR screen perception with exact (x,y) click pixels (seeScreen), and voice.',
     actions: ['moveMouseSmooth', 'click', 'doubleClick', 'rightClick', 'dragAndDrop', 'scroll', 'clickAndType', 'type', 'pressHotkey', 'openStartMenu', 'openRunDialog', 'showDesktop', 'switchApp', 'copy', 'paste', 'selectAll', 'save', 'closeActiveWindow', 'openTaskManager', 'launchApp', 'openWithDefault', 'closeWindow', 'setWindowState', 'switchWindow', 'seeScreen', 'getActiveWindow', 'speak', 'notify', 'runHumanWorkflow']
   },
   {
@@ -229,6 +229,8 @@ async function executeTool(toolName, action, params = [], options = {}) {
 function getAvailableTools() {
   return TOOL_SCHEMAS;
 }
+
+robot.setNestedExecutor(executeTool);
 
 module.exports = {
   // Modules

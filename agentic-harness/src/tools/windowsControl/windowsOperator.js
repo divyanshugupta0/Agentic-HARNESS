@@ -473,80 +473,201 @@ async function switchWindow(windowTitleQuery) {
 
 // --- EYES & PERCEPTION ---
 
+let seeScreenWorkerReady = false;
+
 /**
- * Capture full desktop screen image for agent visual reasoning
- * @param {string} [outputPath]
- * @returns {Promise<{ path: string, width: number, height: number }>}
+ * Capture screen UI elements & OCR text with exact system-cursor (x, y) pixel coordinates.
+ * Returns compact text-only perception by default so any LLM can click exact pixels via robot/windowsOperator.
+ * @param {string|Object} [optionsOrPath] - Optional outputPath string or { outputPath, includeImage, maxElements, maxOcrLines }
+ * @returns {Promise<Object>}
  */
-async function seeScreen(outputPath = null) {
-  const targetPath = outputPath || path.join(os.tmpdir(), `human_eye_${Date.now()}.png`);
-  const script = `
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing;
-    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds;
-    $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height);
-    $g = [System.Drawing.Graphics]::FromImage($bmp);
-    $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size);
+async function seeScreen(optionsOrPath = null) {
+  const opts = typeof optionsOrPath === 'string'
+    ? { outputPath: optionsOrPath, includeImage: true }
+    : (optionsOrPath && typeof optionsOrPath === 'object' ? optionsOrPath : {});
 
-    # Offscreen pixel coordinate grid + cursor crosshair (visible only to AI, never on user screen)
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias;
-    $minorPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(45, 0, 229, 255), 1);
-    $majorPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(115, 0, 229, 255), 1.5);
-    $font = New-Object System.Drawing.Font("Consolas", 9, [System.Drawing.FontStyle]::Bold);
-    $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(175, 10, 14, 24));
-    $txtBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(240, 56, 232, 255));
+  const outputPath = opts.outputPath || null;
+  const includeImage = Boolean(opts.includeImage || outputPath);
+  const maxElements = Number.isFinite(Number(opts.maxElements)) ? Math.max(10, Math.min(200, Number(opts.maxElements))) : 80;
+  const maxOcrLines = Number.isFinite(Number(opts.maxOcrLines)) ? Math.max(10, Math.min(200, Number(opts.maxOcrLines))) : 100;
+  const targetPath = outputPath || (includeImage ? path.join(os.tmpdir(), `human_eye_${Date.now()}.jpg`) : '');
+  const escapedPath = targetPath.replace(/'/g, "''");
 
-    for ($x = 100; $x -lt $bounds.Width; $x += 100) {
-      if ($x % 200 -eq 0) {
-        $g.DrawLine($majorPen, $x, 0, $x, $bounds.Height);
-        $g.FillRectangle($bgBrush, $x + 2, 2, 36, 14);
-        $g.DrawString("$x", $font, $txtBrush, $x + 3, 2);
-      } else {
-        $g.DrawLine($minorPen, $x, 0, $x, $bounds.Height);
+  if (!seeScreenWorkerReady) {
+    await runPowerShell(`
+      ${WIN32_OPERATOR_CORE}
+      Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes, System.Runtime.WindowsRuntime
+      [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+      [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+      [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime] | Out-Null
+      $script:asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1'
+      })[0]
+      $script:ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+      function global:Await-ScreenWinRT($op, $type) {
+        $t = $script:asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op))
+        $t.Wait(); return $t.Result
       }
-    }
-    for ($y = 100; $y -lt $bounds.Height; $y += 100) {
-      if ($y % 200 -eq 0) {
-        $g.DrawLine($majorPen, 0, $y, $bounds.Width, $y);
-        $g.FillRectangle($bgBrush, 2, $y + 2, 36, 14);
-        $g.DrawString("$y", $font, $txtBrush, 3, $y + 2);
-      } else {
-        $g.DrawLine($minorPen, 0, $y, $bounds.Width, $y);
+    `);
+    seeScreenWorkerReady = true;
+  }
+
+  const uiaScript = `
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $c = [System.Windows.Forms.Cursor]::Position
+    $fh = [WinHumanCore]::GetForegroundWindow()
+    $sb = New-Object System.Text.StringBuilder 256
+    [WinHumanCore]::GetWindowText($fh, $sb, 256) | Out-Null
+    $ui = New-Object System.Collections.ArrayList
+    $seen = New-Object System.Collections.Generic.HashSet[string]
+    try {
+      if ($fh -ne [IntPtr]::Zero) {
+        $rEl = [System.Windows.Automation.AutomationElement]::FromHandle($fh)
+        if ($rEl) {
+          $wk = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+          $ok = @('Button','Edit','Hyperlink','MenuItem','TabItem','CheckBox','RadioButton','ComboBox','ListItem','TreeItem')
+          $q = New-Object System.Collections.Generic.Queue[object]
+          $q.Enqueue(@{ e = $rEl; d = 0 })
+          $sw = [System.Diagnostics.Stopwatch]::StartNew(); $v = 0
+          while ($q.Count -gt 0 -and $ui.Count -lt ${maxElements} -and $v -lt 250 -and $sw.ElapsedMilliseconds -lt 800) {
+            $it = $q.Dequeue(); $el = $it.e; $dp = $it.d; $v++
+            try {
+              $p = $el.Current
+              if (-not $p.IsOffscreen) {
+                $ct = $p.ControlType.ProgrammaticName -replace '^ControlType\\.', ''
+                if ($ok -contains $ct) {
+                  $nm = ($p.Name -replace '\\s+', ' ').Trim()
+                  if ($nm) {
+                    if ($nm.Length -gt 60) { $nm = $nm.Substring(0, 60) }
+                    $rc = $p.BoundingRectangle
+                    if (-not $rc.IsEmpty -and $rc.Width -ge 4 -and $rc.Height -ge 4) {
+                      $cx = [int][Math]::Round($rc.Left + $rc.Width / 2.0)
+                      $cy = [int][Math]::Round($rc.Top + $rc.Height / 2.0)
+                      if ($cx -ge 0 -and $cy -ge 0 -and $cx -le $b.Width -and $cy -le $b.Height -and $seen.Add("$ct|$nm|$cx|$cy")) {
+                        [void]$ui.Add(@{ type = $ct; name = $nm; x = $cx; y = $cy })
+                      }
+                    }
+                  }
+                }
+                if ($dp -lt 9) {
+                  $ch = $wk.GetFirstChild($el); $sc = 0
+                  while ($null -ne $ch -and $sc -lt 40) { $q.Enqueue(@{ e = $ch; d = ($dp + 1) }); $ch = $wk.GetNextSibling($ch); $sc++ }
+                }
+              }
+            } catch {}
+          }
+        }
       }
-    }
-
-    $cur = [System.Windows.Forms.Cursor]::Position;
-    $curPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(235, 255, 59, 92), 2);
-    $curBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 214, 10));
-    $g.DrawEllipse($curPen, $cur.X - 10, $cur.Y - 10, 20, 20);
-    $g.DrawLine($curPen, $cur.X - 16, $cur.Y, $cur.X + 16, $cur.Y);
-    $g.DrawLine($curPen, $cur.X, $cur.Y - 16, $cur.X, $cur.Y + 16);
-    $curLabel = "CURSOR($($cur.X),$($cur.Y))";
-    $g.FillRectangle($bgBrush, [Math]::Min($cur.X + 12, $bounds.Width - 135), [Math]::Max(4, $cur.Y - 20), 130, 16);
-    $g.DrawString($curLabel, $font, $curBrush, [Math]::Min($cur.X + 14, $bounds.Width - 133), [Math]::Max(4, $cur.Y - 19));
-
-    $minorPen.Dispose(); $majorPen.Dispose(); $curPen.Dispose();
-    $font.Dispose(); $bgBrush.Dispose(); $txtBrush.Dispose(); $curBrush.Dispose();
-
-    $bmp.Save('${targetPath.replace(/\\/g, '\\\\')}', [System.Drawing.Imaging.ImageFormat]::Png);
-    $g.Dispose();
-    $bmp.Dispose();
-    Write-Output "$($bounds.Width),$($bounds.Height),$($cur.X),$($cur.Y)";
+    } catch {}
+    Write-Output ('__UIA_JSON__' + (@{ w = $b.Width; h = $b.Height; cx = $c.X; cy = $c.Y; win = $sb.ToString().Trim(); ui = @($ui) } | ConvertTo-Json -Depth 4 -Compress))
   `;
-  const output = await runPowerShell(script);
-  const [w, h, cx, cy] = output.split(',').map(n => parseInt(n.trim(), 10));
-  const resolvedPath = path.resolve(targetPath);
+
+  const ocrScript = `
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $ocr = New-Object System.Collections.ArrayList
+    $capErr = $null
+    $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try { $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size) } catch { $capErr = $_.Exception.Message } finally { $g.Dispose() }
+    if (-not $capErr -and $script:ocrEngine) {
+      try {
+        $ms = New-Object System.IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Bmp); $by = $ms.ToArray(); $ms.Dispose()
+        $ras = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+        $wr = New-Object Windows.Storage.Streams.DataWriter($ras); $wr.WriteBytes($by); $wr.StoreAsync().GetResults() | Out-Null; $wr.DetachStream() | Out-Null; $wr.Dispose(); $ras.Seek(0)
+        $dec = Await-ScreenWinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ras)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $sbmp = Await-ScreenWinRT ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $res = Await-ScreenWinRT ($script:ocrEngine.RecognizeAsync($sbmp)) ([Windows.Media.Ocr.OcrResult])
+        $sbmp.Dispose(); $ras.Dispose()
+        foreach ($ln in $res.Lines) {
+          if ($ocr.Count -ge ${maxOcrLines}) { break }
+          $tx = ($ln.Text -replace '\\s+', ' ').Trim()
+          if (-not $tx) { continue }
+          if ($tx.Length -gt 80) { $tx = $tx.Substring(0, 80) }
+          $x0 = 99999; $y0 = 99999; $x1 = 0; $y1 = 0
+          foreach ($w in $ln.Words) { $r = $w.BoundingRect; if ($r.X -lt $x0) { $x0 = $r.X }; if ($r.Y -lt $y0) { $y0 = $r.Y }; if ($r.X + $r.Width -gt $x1) { $x1 = $r.X + $r.Width }; if ($r.Y + $r.Height -gt $y1) { $y1 = $r.Y + $r.Height } }
+          if ($x1 -gt $x0 -and $y1 -gt $y0) { [void]$ocr.Add(@{ text = $tx; x = [int][Math]::Round(($x0 + $x1) / 2.0); y = [int][Math]::Round(($y0 + $y1) / 2.0) }) }
+        }
+      } catch {}
+    }
+    if (${includeImage ? '$true' : '$false'} -and -not $capErr -and '${escapedPath}') {
+      try {
+        $out = $bmp
+        if ($b.Width -gt 1280) {
+          $nh = [int][Math]::Round($b.Height * (1280.0 / $b.Width)); $out = New-Object System.Drawing.Bitmap(1280, $nh)
+          $sg = [System.Drawing.Graphics]::FromImage($out); $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($bmp, 0, 0, 1280, $nh); $sg.Dispose(); $bmp.Dispose()
+        }
+        $jc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+        $ep = New-Object System.Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, 72L)
+        $out.Save('${escapedPath}', $jc, $ep); $ep.Dispose(); $out.Dispose()
+      } catch { try { $bmp.Dispose() } catch {} }
+    } else { $bmp.Dispose() }
+    Write-Output ('__OCR_JSON__' + (@{ err = $capErr; ocr = @($ocr) } | ConvertTo-Json -Depth 4 -Compress))
+  `;
+
+  const [uiaOut, ocrOut] = [await runPowerShell(uiaScript), await runPowerShell(ocrScript)];
+  let uia = {};
+  let ocr = {};
+  const uIdx = uiaOut.indexOf('__UIA_JSON__');
+  if (uIdx !== -1) { try { uia = JSON.parse(uiaOut.slice(uIdx + 12).trim()); } catch (_) {} }
+  const oIdx = ocrOut.indexOf('__OCR_JSON__');
+  if (oIdx !== -1) { try { ocr = JSON.parse(ocrOut.slice(oIdx + 12).trim()); } catch (_) {} }
+
+  const parsed = {
+    width: uia.w,
+    height: uia.h,
+    cursor: { x: uia.cx || 0, y: uia.cy || 0 },
+    activeWindow: uia.win || '',
+    captureError: ocr.err || null,
+    uiElements: uia.ui || [],
+    ocrLines: ocr.ocr || []
+  };
+
+  const width = parsed.width || 1920;
+  const height = parsed.height || 1080;
+  const cursor = parsed.cursor || { x: 0, y: 0 };
+  const activeWindow = parsed.activeWindow || '';
+  const uiElements = Array.isArray(parsed.uiElements) ? parsed.uiElements : [];
+  const ocrLines = Array.isArray(parsed.ocrLines) ? parsed.ocrLines : [];
+
+  const textLines = [
+    `Screen: ${width}x${height} | Cursor: (${cursor.x},${cursor.y}) | ActiveWindow: "${activeWindow}"`
+  ];
+  if (parsed.captureError) {
+    textLines.push(`CaptureNote: ${parsed.captureError}`);
+  }
+  if (uiElements.length > 0) {
+    textLines.push('UI Elements (exact click x,y):');
+    for (const el of uiElements.slice(0, 60)) {
+      textLines.push(`- ${el.type} "${el.name}" @ (${el.x},${el.y})`);
+    }
+  }
+  if (ocrLines.length > 0) {
+    textLines.push('OCR Text (exact center x,y):');
+    for (const line of ocrLines.slice(0, 80)) {
+      textLines.push(`- "${line.text}" @ (${line.x},${line.y})`);
+    }
+  }
+
   let base64 = '';
-  try {
-    base64 = fs.readFileSync(resolvedPath).toString('base64');
-  } catch (_) {}
+  const resolvedPath = targetPath ? path.resolve(targetPath) : '';
+  if (includeImage && resolvedPath && fs.existsSync(resolvedPath)) {
+    try {
+      base64 = fs.readFileSync(resolvedPath).toString('base64');
+      if (!outputPath) fs.unlinkSync(resolvedPath);
+    } catch (_) {}
+  }
+
   return {
-    path: resolvedPath,
-    width: w || 1920,
-    height: h || 1080,
-    cursor: { x: Number.isFinite(cx) ? cx : 0, y: Number.isFinite(cy) ? cy : 0 },
-    pixelGrid: '100px minor / 200px labeled major',
-    mimeType: 'image/png',
-    base64
+    ...(outputPath ? { path: resolvedPath } : {}),
+    width,
+    height,
+    cursor,
+    activeWindow,
+    mode: includeImage ? 'text+image' : 'text-only-uia-ocr',
+    screenText: textLines.join('\n'),
+    uiElementsCount: uiElements.length,
+    ocrLinesCount: ocrLines.length,
+    ...(includeImage && base64 ? { mimeType: 'image/jpeg', base64 } : {})
   };
 }
 
