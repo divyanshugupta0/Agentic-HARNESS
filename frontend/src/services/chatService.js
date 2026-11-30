@@ -13,7 +13,7 @@ const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3
 const CHAT_STORAGE_KEY = 'agentic_harness_conversations';
 const ACTIVE_CONV_KEY = 'agentic_harness_active_conv';
 
-const TRANSIENT_ERROR_PATTERN = /high demand|spikes in demand|try again later|overloaded|rate limit|too many requests|temporarily unavailable|resource exhausted|service unavailable|capacity/i;
+const TRANSIENT_ERROR_PATTERN = /high demand|spikes in demand|try again later|overloaded|rate limit|too many requests|temporarily unavailable|resource exhausted|service unavailable|capacity|provider returned error|upstream error|bad gateway|gateway timeout/i;
 
 function isTransientModelError(err, status = 0) {
   if ([429, 502, 503, 504, 529].includes(Number(status))) return true;
@@ -607,7 +607,11 @@ class ChatService {
       } else {
         assistantMessage.isError = true;
         assistantMessage.diagnostic = createDiagnostic(err, { hasProvider: true });
-        assistantMessage.content = `**${assistantMessage.diagnostic.title}**\n\n${assistantMessage.diagnostic.message}\n\n> ${assistantMessage.diagnostic.suggestion}`;
+        const stepsSummary =
+          assistantMessage.executionSteps.length > 0
+            ? `\n\nExecuted steps:\n${assistantMessage.executionSteps.map((s) => `- ${s}`).join('\n')}`
+            : '';
+        assistantMessage.content = `**${assistantMessage.diagnostic.title}**\n\n${assistantMessage.diagnostic.message}${stepsSummary}\n\n> ${assistantMessage.diagnostic.suggestion}`;
         assistantMessage.blocks.push({ type: 'text', text: assistantMessage.content });
       }
     }

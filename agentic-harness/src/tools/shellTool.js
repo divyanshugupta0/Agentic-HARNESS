@@ -5,6 +5,7 @@
  */
 
 const { exec, spawn } = require('child_process');
+const fs = require('fs');
 const { validateCommand } = require('../../Guardrails/guardrails');
 const { AgentSandbox, isDockerAvailable } = require('../../SandBox/sandbox');
 
@@ -24,14 +25,21 @@ const DEFAULT_ALLOWLIST = [
  * @param {boolean} [options.strictAllowlist=false] - Disallow commands not on allowlist
  * @returns {Promise<{ stdout: string, stderr: string, exitCode: number, durationMs: number }>}
  */
-async function runCommand(cmd, options = {}) {
-  const allowlist = options.allowlist || DEFAULT_ALLOWLIST;
-  const timeoutMs = options.timeoutMs || 30000;
-  const cwd = options.cwd || process.cwd();
-  const sandboxed = options.sandboxed === true;
+async function runCommand(cmdOrObj, options = {}) {
+  const isObj = cmdOrObj && typeof cmdOrObj === 'object' && !Array.isArray(cmdOrObj);
+  const cmd = isObj
+    ? (cmdOrObj.cmd ?? cmdOrObj.command ?? cmdOrObj.script ?? '')
+    : cmdOrObj;
+  const opts = isObj ? { ...cmdOrObj, ...(options || {}) } : (options || {});
+
+  const allowlist = opts.allowlist || DEFAULT_ALLOWLIST;
+  const timeoutMs = opts.timeoutMs || 30000;
+  const requestedCwd = opts.cwd;
+  const cwd = requestedCwd && fs.existsSync(requestedCwd) ? requestedCwd : process.cwd();
+  const sandboxed = opts.sandboxed === true;
 
   // 1. Guardrail validation
-  validateCommand(cmd, options.strictAllowlist ? allowlist : null, { throwOnError: true });
+  validateCommand(cmd, opts.strictAllowlist ? allowlist : null, { throwOnError: true });
 
   // 2. Sandboxed execution if requested
   if (sandboxed) {
@@ -115,8 +123,11 @@ async function listProcesses() {
  * @param {number} pid
  * @param {boolean} [force=false]
  */
-async function killProcess(pid, force = false) {
-  if (!pid || typeof pid !== 'number') {
+async function killProcess(pidOrObj, force = false) {
+  const isObj = pidOrObj && typeof pidOrObj === 'object';
+  const pid = Number(isObj ? pidOrObj.pid : pidOrObj);
+  const useForce = isObj && pidOrObj.force !== undefined ? Boolean(pidOrObj.force) : Boolean(force);
+  if (!Number.isFinite(pid) || pid <= 0) {
     throw new Error('Valid numeric PID is required');
   }
 
@@ -127,8 +138,8 @@ async function killProcess(pid, force = false) {
 
   const isWin = process.platform === 'win32';
   const cmd = isWin
-    ? `taskkill ${force ? '/F' : ''} /PID ${pid}`
-    : `kill ${force ? '-9' : '-15'} ${pid}`;
+    ? `taskkill ${useForce ? '/F' : ''} /PID ${pid}`
+    : `kill ${useForce ? '-9' : '-15'} ${pid}`;
 
   return await runCommand(cmd, { strictAllowlist: false });
 }

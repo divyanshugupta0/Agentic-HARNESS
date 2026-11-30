@@ -80,11 +80,11 @@ export function createDiagnostic(error, context = {}) {
     };
   }
 
-  if (/tool|sandbox|permission|fsTool|shellTool/i.test(cleanMessage)) {
+  if (/tool\s*(?:execution|failed|error|not\s+found)|sandbox|permission\s*denied|path\s*traversal|guardrail|fsTool|shellTool/i.test(cleanMessage)) {
     return {
       category: ERROR_CATEGORIES.TOOL_EXECUTION_FAILURE,
       title: 'Tool Execution Failure',
-      message: 'The requested tool could not complete the operation. Review the execution details.',
+      message: cleanMessage || 'The requested tool could not complete the operation. Review the execution details.',
       suggestion: 'Check file path permissions and ensure the operation conforms to local sandboxing rules.',
       actionLabel: 'Review Details',
       actionKey: 'expand-details',

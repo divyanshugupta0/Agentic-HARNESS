@@ -489,11 +489,16 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    const upstreamMsg =
+    const rawMeta = payload?.error?.metadata?.raw;
+    const baseMsg =
       payload?.error?.message ||
       payload?.error ||
       payload?.message ||
       `Upstream ${target.type} returned HTTP ${response.status}`;
+    const upstreamMsg =
+      typeof baseMsg === 'string' && rawMeta && !baseMsg.includes(String(rawMeta))
+        ? `${baseMsg}: ${rawMeta}`
+        : baseMsg;
     const err = new Error(typeof upstreamMsg === 'string' ? upstreamMsg : JSON.stringify(upstreamMsg));
     err.status = response.status;
     throw err;
@@ -547,8 +552,22 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
       const dataStr = line.slice(5).trim();
       if (!dataStr || dataStr === '[DONE]') continue;
 
+      let obj;
       try {
-        const obj = JSON.parse(dataStr);
+        obj = JSON.parse(dataStr);
+      } catch (_) {
+        continue;
+      }
+
+      if (obj?.error) {
+        const streamErrMsg =
+          obj.error?.metadata?.raw ||
+          obj.error?.message ||
+          (typeof obj.error === 'string' ? obj.error : JSON.stringify(obj.error));
+        throw Object.assign(new Error(streamErrMsg), { status: obj.error?.code || 502 });
+      }
+
+      try {
         if (target.type === 'gemini') {
           const parts = obj.candidates?.[0]?.content?.parts;
           if (Array.isArray(parts)) {

@@ -95,8 +95,8 @@ export function selectRelevantTools(userPrompt = '', activeToolIds = []) {
   if (/\b(browser|chrome|page|site|website|click|login|form|tab|playwright|stagehand)\b|https?:\/\//.test(text)) {
     addIfEnabled('playwright', 'browserUse', 'stagehand');
   }
-  if (/\b(app|desktop|window|screen|screenshot|mouse|cursor|click|type|hotkey|key|whatsapp|spotify|notepad|open|launch|focus|robot|ghost|ui)\b/.test(text)) {
-    addIfEnabled('windowsOperator', 'ghost', 'robot');
+  if (/\b(app|desktop|window|windows|screen|screenshot|mouse|cursor|click|button|buttons|press|type|hotkey|key|shortcut|whatsapp|spotify|notepad|vscode|chrome|edge|browser|youtube|play|song|music|video|open|launch|start|close|minimize|maximize|switch|focus|scroll|drag|move|os|pc|computer|gui|robot|ghost|ui)\b|vs\s*code/i.test(text)) {
+    addIfEnabled('windowsOperator', 'ghost', 'robot', 'shellTool');
   }
   if (/\b(cpu|ram|memory|disk|system|hardware|network|ip)\b/.test(text)) {
     addIfEnabled('systemTool');
@@ -106,7 +106,7 @@ export function selectRelevantTools(userPrompt = '', activeToolIds = []) {
   }
 
   if (selected.size === 0) {
-    addIfEnabled('fsTool', 'shellTool', 'searchTool', 'projectTool');
+    addIfEnabled('fsTool', 'shellTool', 'windowsOperator', 'robot', 'searchTool', 'projectTool');
   }
   return selected.size > 0 ? activeToolIds.filter((id) => selected.has(id)) : activeToolIds;
 }
@@ -123,7 +123,8 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
 
   const hasDesktopUi = relevantIds.some((id) => id === 'robot' || id === 'ghost' || id === 'windowsOperator');
   const lines = [
-    'You are Agentic Harness, a fast autonomous AI assistant.',
+    'You are Agentic Harness, a fast autonomous AI assistant with direct local OS, desktop, shell, and file tools.',
+    'NEVER claim you cannot control the desktop, open applications, or click OS buttons—use the provided tools directly.',
     projectRoot?.path
       ? `Workspace: "${projectRoot.path}"`
       : 'No workspace open (use projectTool.askOpenProject() if needed).',
@@ -133,7 +134,7 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
 
   if (hasDesktopUi) {
     lines.push(
-      'Desktop UI: batch multi-step actions + onError/onFailed/onSuccess/retries in ONE robot.runSequence([...]) call (e.g. {"tool":"...","action":"...","params":[...],"onFailed":[...]}). Focus target window before typing.'
+      'Desktop UI: use windowsOperator.launchApp("code") to open VS Code or other apps, windowsOperator.seeScreen() for exact (x,y) click coordinates (text-only UIA+OCR), and batch multi-step actions + onError/onFailed/onSuccess/retries in ONE robot.runSequence([...]) call. Focus target window before typing.'
     );
   }
 
