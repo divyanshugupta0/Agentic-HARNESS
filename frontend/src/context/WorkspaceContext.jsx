@@ -99,10 +99,27 @@ export function WorkspaceProvider({ children }) {
 
   const openProjectFolder = async (folderPath = '') => {
     try {
-      const res = folderPath
-        ? await api.send('project:read-folder', { path: folderPath })
-        : await api.send('dialog:open-project');
-      return applyLoadedProject(res);
+      if (folderPath) {
+        const res = await api.send('project:read-folder', { path: folderPath });
+        if (res?.success && Array.isArray(res.files)) {
+          return applyLoadedProject(res);
+        }
+      }
+
+      // Project is not saved on disk yet (or no path provided): prompt via native Save Project popup
+      const currentFiles = fileService.getFiles() || [];
+      const unsavedFiles = !fileService.getProjectRoot()?.path
+        ? currentFiles.map((f) => ({ path: f.path || f.name, content: f.content || '' }))
+        : [];
+      const rawName = folderPath
+        ? String(folderPath).split(/[/\\]/).filter(Boolean).pop()
+        : fileService.getProjectRoot()?.name || 'my-project';
+
+      const saveRes = await api.send('dialog:save-project', {
+        suggestedName: rawName || 'my-project',
+        files: unsavedFiles
+      });
+      return applyLoadedProject(saveRes);
     } catch (err) {
       console.error('Failed to open project folder:', err);
       return false;

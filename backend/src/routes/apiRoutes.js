@@ -107,4 +107,70 @@ router.post('/audio/transcribe-local', async (req, res) => {
   }
 });
 
+/**
+ * POST /api/audio/transcribe-whisper
+ * Transcribes WAV audio using Groq Whisper (whisper-large-v3-turbo), OpenAI (whisper-1), or Gemini.
+ */
+router.post('/audio/transcribe-whisper', async (req, res) => {
+  try {
+    const { wavBase64, provider, model } = req.body || {};
+    if (!wavBase64) {
+      return res.status(400).json({ success: false, error: 'Missing WAV audio data' });
+    }
+    const type = String(provider?.type || '').toLowerCase();
+    const apiKey = String(provider?.apiKey || '').trim();
+    const baseURL = String(provider?.baseURL || '').replace(/\/$/, '');
+
+    if (type === 'gemini') {
+      const result = await routeModelRequest({
+        provider,
+        model: model || 'gemini-2.0-flash',
+        messages: [
+          {
+            role: 'user',
+            content: 'Transcribe the exact spoken words in this audio verbatim as plain text. Output ONLY the transcript words, no quotes or commentary. If there is no speech, output nothing.'
+          }
+        ],
+        audio: { mimeType: 'audio/wav', data: wavBase64 }
+      });
+      return res.status(200).json({ success: true, text: String(result?.content || '').trim(), engine: 'gemini-stt' });
+    }
+
+    if (!apiKey || !baseURL) {
+      return res.status(400).json({ success: false, error: 'Provider baseURL and apiKey are required for Whisper STT' });
+    }
+
+    const wavBytes = Buffer.from(wavBase64, 'base64');
+    const form = new FormData();
+    form.append('file', new Blob([wavBytes], { type: 'audio/wav' }), 'speech.wav');
+    form.append('model', baseURL.includes('groq.com') ? 'whisper-large-v3-turbo' : 'whisper-1');
+    form.append('language', 'en');
+    form.append('response_format', 'json');
+
+    const upstreamRes = await fetch(`${baseURL}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: AbortSignal.timeout(15000)
+    });
+    const payload = await upstreamRes.json().catch(() => ({}));
+    if (!upstreamRes.ok) {
+      return res.status(upstreamRes.status).json({
+        success: false,
+        error: payload?.error?.message || `Whisper STT failed (HTTP ${upstreamRes.status})`
+      });
+    }
+    return res.status(200).json({
+      success: true,
+      text: String(payload?.text || '').trim(),
+      engine: baseURL.includes('groq.com') ? 'groq-whisper-v3-turbo' : 'openai-whisper'
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: formatRouteError(error, 'Whisper transcription failed')
+    });
+  }
+});
+
 module.exports = router;

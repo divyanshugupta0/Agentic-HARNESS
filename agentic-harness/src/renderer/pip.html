@@ -4,134 +4,450 @@
   <meta charset="UTF-8" />
   <title>Agentic Harness — Live PiP</title>
   <style>
+    :root {
+      --bg: #090d16;
+      --surface: rgba(255, 255, 255, 0.04);
+      --surface-hover: rgba(255, 255, 255, 0.09);
+      --border: rgba(148, 163, 184, 0.16);
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --danger: #ef4444;
+      --success: #10b981;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #0b0f19;
-      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background:
+        radial-gradient(120% 80% at 0% 0%, rgba(56, 189, 248, 0.12), transparent 55%),
+        radial-gradient(100% 70% at 100% 100%, rgba(99, 102, 241, 0.10), transparent 55%),
+        var(--bg);
+      color: var(--text);
       height: 100vh;
       display: flex;
       flex-direction: column;
-      border: 1px solid rgba(99, 102, 241, 0.35);
+      border: 1px solid rgba(56, 189, 248, 0.28);
       border-radius: 12px;
       overflow: hidden;
       user-select: none;
+      position: relative;
     }
+    body.phase-thinking { --accent: #a78bfa; --accent-soft: rgba(167, 139, 250, 0.16); border-color: rgba(167, 139, 250, 0.36); }
+    body.phase-tool { --accent: #22d3ee; --accent-soft: rgba(34, 211, 238, 0.15); border-color: rgba(34, 211, 238, 0.36); }
+    body.phase-waiting { --accent: #f59e0b; --accent-soft: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.42); }
+    body.phase-idle { --accent: #10b981; --accent-soft: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.3); }
+
+    .shimmer-bar {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent), #818cf8, transparent);
+      background-size: 200% 100%;
+      animation: shimmer 1.6s linear infinite;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    body.is-running .shimmer-bar { opacity: 1; }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
     .pip-header {
       -webkit-app-region: drag;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 9px 12px;
-      background: rgba(255, 255, 255, 0.04);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      gap: 8px;
+      padding: 8px 10px;
+      background: rgba(255, 255, 255, 0.035);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
     .pip-title {
       display: flex;
       align-items: center;
-      gap: 8px;
-      font-size: 12px;
+      gap: 7px;
+      font-size: 11.5px;
       font-weight: 600;
-      color: #e2e8f0;
+      color: var(--text);
+      min-width: 0;
       overflow: hidden;
     }
-    .pip-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #38bdf8;
-      box-shadow: 0 0 8px #38bdf8;
+    .pip-model {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .eq {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 12px;
       flex-shrink: 0;
-      animation: pulse 1.3s ease-in-out infinite;
     }
-    .pip-dot--idle {
-      background: #10b981;
-      box-shadow: none;
-      animation: none;
+    .eq span {
+      width: 2px;
+      border-radius: 99px;
+      background: var(--accent);
+      animation: eqPulse 0.85s ease-in-out infinite;
     }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
+    .eq span:nth-child(1) { height: 5px; animation-delay: 0s; }
+    .eq span:nth-child(2) { height: 11px; animation-delay: 0.16s; }
+    .eq span:nth-child(3) { height: 7px; animation-delay: 0.32s; }
+    .eq span:nth-child(4) { height: 10px; animation-delay: 0.48s; }
+    body:not(.is-running) .eq { display: none; }
+    .idle-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+      flex-shrink: 0;
+      display: none;
     }
+    body:not(.is-running) .idle-dot { display: inline-block; }
+    @keyframes eqPulse {
+      0%, 100% { transform: scaleY(0.45); opacity: 0.6; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+
     .pip-actions {
       -webkit-app-region: no-drag;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .pip-timer {
+      font-size: 10.5px;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 2px 6px;
+      border-radius: 999px;
+      margin-right: 2px;
     }
     .pip-btn {
-      background: rgba(255, 255, 255, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: var(--surface);
+      border: 1px solid var(--border);
       color: #cbd5e1;
       border-radius: 6px;
-      padding: 3px 8px;
-      font-size: 11px;
+      padding: 3px 7px;
+      font-size: 10.5px;
+      font-weight: 500;
       cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
     }
-    .pip-btn:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+    .pip-btn:hover { background: var(--surface-hover); color: #fff; border-color: rgba(255,255,255,0.22); }
+    .pip-btn--icon { padding: 3px 6px; font-size: 11px; }
     .pip-btn--danger {
-      background: rgba(239, 68, 68, 0.18);
-      border-color: rgba(239, 68, 68, 0.4);
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.38);
       color: #fca5a5;
     }
-    .pip-btn--danger:hover { background: rgba(239, 68, 68, 0.35); color: #fff; }
-    .pip-body {
-      flex: 1;
-      padding: 10px 12px;
-      overflow-y: auto;
+    .pip-btn--danger:hover { background: rgba(239, 68, 68, 0.32); color: #fff; border-color: #ef4444; }
+
+    .pip-meta-strip {
       display: flex;
-      flex-direction: column;
-      gap: 6px;
-      font-size: 12.5px;
-      line-height: 1.45;
-      color: #cbd5e1;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      background: rgba(255, 255, 255, 0.015);
+      flex-shrink: 0;
     }
     .pip-status {
       font-size: 11px;
       font-weight: 600;
-      color: #38bdf8;
+      color: var(--accent);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .pip-telemetry {
+      font-size: 10.5px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .pip-body {
+      flex: 1;
+      padding: 8px 10px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 12px;
+      line-height: 1.48;
+      color: #e2e8f0;
+      user-select: text;
+    }
+    .pip-body::-webkit-scrollbar { width: 5px; }
+    .pip-body::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 99px; }
+
+    .pip-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 5px 7px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .pip-step {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10.5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pip-step-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+    .pip-question-banner {
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.32);
+      color: #fde68a;
+      font-size: 11.5px;
+      line-height: 1.35;
     }
     .pip-preview {
       white-space: pre-wrap;
       word-break: break-word;
       color: #e2e8f0;
     }
+
+    .pip-footer {
+      -webkit-app-region: no-drag;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-top: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      flex-shrink: 0;
+    }
+    .pip-input {
+      flex: 1;
+      min-width: 0;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      color: var(--text);
+      font-size: 11.5px;
+      outline: none;
+    }
+    .pip-input:focus { border-color: var(--accent); }
+    .pip-input::placeholder { color: #64748b; }
+    .pip-send-btn {
+      background: var(--accent);
+      color: #06121e;
+      border: none;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .pip-send-btn:hover { filter: brightness(1.1); }
+
+    body.is-compact .pip-body,
+    body.is-compact .pip-footer { display: none; }
   </style>
 </head>
-<body>
+<body class="phase-idle">
+  <div class="shimmer-bar"></div>
+
   <div class="pip-header">
     <div class="pip-title">
-      <span id="dot" class="pip-dot"></span>
-      <span id="model-name">Agentic Harness</span>
+      <span class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+      <span class="idle-dot" aria-hidden="true"></span>
+      <span id="model-name" class="pip-model">Agentic Harness</span>
     </div>
     <div class="pip-actions">
+      <span id="timer-pill" class="pip-timer">00:00.0s</span>
+      <button id="copy-btn" class="pip-btn pip-btn--icon" title="Copy output">Copy</button>
+      <button id="opacity-btn" class="pip-btn pip-btn--icon" title="Toggle transparency">◐</button>
+      <button id="compact-btn" class="pip-btn pip-btn--icon" title="Compact / Expand">▾</button>
       <button id="stop-btn" class="pip-btn pip-btn--danger" title="Stop agent">Stop</button>
       <button id="open-btn" class="pip-btn" title="Return to main window">Open</button>
-      <button id="close-btn" class="pip-btn" title="Hide PiP">×</button>
+      <button id="close-btn" class="pip-btn pip-btn--icon" title="Hide PiP">×</button>
     </div>
   </div>
-  <div class="pip-body">
-    <div id="status-line" class="pip-status">Running...</div>
+
+  <div class="pip-meta-strip">
+    <div id="status-line" class="pip-status">Ready</div>
+    <div id="telemetry-line" class="pip-telemetry">0 tok · 0.0/s</div>
+  </div>
+
+  <div id="pip-body" class="pip-body">
+    <div id="question-banner" class="pip-question-banner" style="display: none;"></div>
+    <div id="steps-box" class="pip-steps" style="display: none;"></div>
     <div id="preview-text" class="pip-preview">Waiting for model output...</div>
   </div>
+
+  <div class="pip-footer">
+    <input id="quick-input" class="pip-input" type="text" placeholder="Reply or send follow-up from here..." />
+    <button id="send-btn" class="pip-send-btn">Send</button>
+  </div>
+
   <script>
-    const dotEl = document.getElementById('dot');
     const modelEl = document.getElementById('model-name');
     const statusEl = document.getElementById('status-line');
+    const telemetryEl = document.getElementById('telemetry-line');
+    const timerEl = document.getElementById('timer-pill');
     const previewEl = document.getElementById('preview-text');
+    const stepsBox = document.getElementById('steps-box');
+    const questionBanner = document.getElementById('question-banner');
+    const bodyEl = document.getElementById('pip-body');
     const stopBtn = document.getElementById('stop-btn');
+    const copyBtn = document.getElementById('copy-btn');
+    const compactBtn = document.getElementById('compact-btn');
+    const opacityBtn = document.getElementById('opacity-btn');
+    const quickInput = document.getElementById('quick-input');
+    const sendBtn = document.getElementById('send-btn');
+
+    let runStartAt = null;
+    let timerHandle = null;
+    let lastTokens = 0;
+    let lastPreview = '';
+    let isTransparent = false;
+    let isCompact = false;
+
+    function formatElapsed(ms) {
+      const tenths = Math.floor(Math.max(0, ms) / 100);
+      const t = tenths % 10;
+      const totalSec = Math.floor(tenths / 10);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${t}s`;
+    }
+
+    function updateTimerDisplay() {
+      const elapsed = runStartAt ? Date.now() - runStartAt : 0;
+      timerEl.textContent = formatElapsed(elapsed);
+      const sec = elapsed / 1000;
+      const rate = sec > 0.3 && lastTokens > 0 ? (lastTokens / sec).toFixed(1) : '0.0';
+      telemetryEl.textContent = `${lastTokens} tok · ${rate}/s`;
+    }
+
+    function setRunningTimer(running) {
+      if (running && !runStartAt) {
+        runStartAt = Date.now();
+        if (!timerHandle) timerHandle = setInterval(updateTimerDisplay, 100);
+      } else if (!running) {
+        if (timerHandle) {
+          clearInterval(timerHandle);
+          timerHandle = null;
+        }
+        runStartAt = null;
+      }
+      updateTimerDisplay();
+    }
 
     if (window.api?.onMessage) {
       window.api.onMessage('pip:state', (state) => {
         if (!state) return;
+        const running = Boolean(state.running);
+        const phase = state.phase || (running ? 'streaming' : 'idle');
+
+        document.body.classList.toggle('is-running', running);
+        document.body.className = `${document.body.classList.contains('is-running') ? 'is-running ' : ''}${isCompact ? 'is-compact ' : ''}phase-${phase}`;
+
         modelEl.textContent = state.model || 'Agentic Harness';
-        statusEl.textContent = state.statusText || (state.running ? 'Running...' : 'Completed');
-        previewEl.textContent = state.previewText || 'Working...';
-        dotEl.className = state.running ? 'pip-dot' : 'pip-dot pip-dot--idle';
-        stopBtn.style.display = state.running ? 'inline-block' : 'none';
+        statusEl.textContent = state.statusText || (running ? 'Running...' : 'Completed');
+
+        lastTokens = Number(state.tokens || 0);
+        setRunningTimer(running);
+
+        if (state.hasQuestion && state.questionPrompt) {
+          questionBanner.style.display = 'block';
+          questionBanner.textContent = `Question: ${state.questionPrompt}`;
+          quickInput.placeholder = 'Type your answer and press Enter...';
+        } else {
+          questionBanner.style.display = 'none';
+          quickInput.placeholder = 'Reply or send follow-up from here...';
+        }
+
+        const steps = Array.isArray(state.steps) ? state.steps : [];
+        if (steps.length > 0) {
+          stepsBox.style.display = 'flex';
+          stepsBox.innerHTML = '';
+          steps.slice(-3).forEach((s) => {
+            const row = document.createElement('div');
+            row.className = 'pip-step';
+            const dot = document.createElement('span');
+            dot.className = 'pip-step-dot';
+            const txt = document.createElement('span');
+            txt.textContent = String(s);
+            row.appendChild(dot);
+            row.appendChild(txt);
+            stepsBox.appendChild(row);
+          });
+        } else {
+          stepsBox.style.display = 'none';
+        }
+
+        lastPreview = state.previewText || (running ? 'Working...' : 'Completed.');
+        previewEl.textContent = lastPreview;
+        bodyEl.scrollTop = bodyEl.scrollHeight;
+
+        stopBtn.style.display = running ? 'inline-block' : 'none';
       });
     }
+
+    function submitQuickPrompt() {
+      const text = quickInput.value.trim();
+      if (!text) return;
+      quickInput.value = '';
+      window.api?.sendMessage('pip:action', { action: 'send-prompt', text });
+    }
+
+    sendBtn.addEventListener('click', submitQuickPrompt);
+    quickInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitQuickPrompt();
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      if (!lastPreview) return;
+      try {
+        await navigator.clipboard.writeText(lastPreview);
+        copyBtn.textContent = 'Copied';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
+      } catch {}
+    });
+
+    compactBtn.addEventListener('click', async () => {
+      const res = await window.api?.sendMessage('pip:action', { action: 'toggle-compact' });
+      isCompact = Boolean(res?.compact);
+      document.body.classList.toggle('is-compact', isCompact);
+      compactBtn.textContent = isCompact ? '▴' : '▾';
+    });
+
+    opacityBtn.addEventListener('click', () => {
+      isTransparent = !isTransparent;
+      window.api?.sendMessage('pip:action', { action: 'set-opacity', opacity: isTransparent ? 0.78 : 1 });
+    });
 
     stopBtn.addEventListener('click', () => window.api?.sendMessage('pip:action', { action: 'stop' }));
     document.getElementById('open-btn').addEventListener('click', () => window.api?.sendMessage('pip:action', { action: 'focus-main' }));
@@ -139,4 +455,3 @@
   </script>
 </body>
 </html>
-

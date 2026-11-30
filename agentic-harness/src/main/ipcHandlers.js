@@ -1,6 +1,6 @@
 // IPC handlers for main process
-const { ipcMain, session, shell, dialog, BrowserWindow, nativeTheme } = require('electron');
-const { showPipWindow, hidePipWindow, updatePipState } = require('./pipWindow');
+const { ipcMain, session, shell, dialog, BrowserWindow, nativeTheme, clipboard } = require('electron');
+const { showPipWindow, hidePipWindow, updatePipState, togglePipCompact, setPipOpacity } = require('./pipWindow');
 const fs = require('node:fs');
 const path = require('node:path');
 const { BaseAgent } = require('../agents/baseAgent');
@@ -44,6 +44,15 @@ function registerHandlers() {
     openExternal: (url) => shell.openExternal(url)
   });
   ipcMain.handle('auth:open-social-login', (_event, provider) => openSocialLogin(provider));
+
+  ipcMain.handle('clipboard:writeText', (_event, { text } = {}) => {
+    try {
+      clipboard.writeText(String(text ?? ''));
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
 
   ipcMain.handle('window:setTheme', (event, { mode, backgroundColor, symbolColor } = {}) => {
     try {
@@ -317,12 +326,45 @@ function registerHandlers() {
     try {
       const result = await dialog.showOpenDialog({
         title: 'Open Project Folder',
-        properties: ['openDirectory']
+        properties: ['openDirectory', 'createDirectory']
       });
       if (result.canceled || !result.filePaths?.length) {
         return { success: false, canceled: true };
       }
       return loadProjectFolder(result.filePaths[0]);
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('dialog:save-project', async (_event, { suggestedName = 'my-project', files = [] } = {}) => {
+    try {
+      const safeName = String(suggestedName || 'my-project').replace(/[<>:"/\\|?*]+/g, '-').trim() || 'my-project';
+      const result = await dialog.showSaveDialog({
+        title: 'Save Project',
+        defaultPath: safeName,
+        buttonLabel: 'Save & Open Project'
+      });
+      if (result.canceled || !result.filePath) {
+        return { success: false, canceled: true };
+      }
+      const targetDir = path.resolve(result.filePath);
+      fs.mkdirSync(targetDir, { recursive: true });
+
+      if (Array.isArray(files) && files.length > 0) {
+        for (const f of files) {
+          if (!f || typeof f.path !== 'string') continue;
+          const relPath = f.path.replace(/^[/\\]+/, '');
+          if (!relPath || relPath.includes('..')) continue;
+          const dest = path.join(targetDir, relPath);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          if (typeof f.content === 'string') {
+            fs.writeFileSync(dest, f.content, 'utf8');
+          }
+        }
+      }
+
+      return loadProjectFolder(targetDir);
     } catch (err) {
       return { success: false, error: err.message };
     }
@@ -356,7 +398,7 @@ function registerHandlers() {
     return { success: true };
   });
 
-  ipcMain.handle('pip:action', async (_event, { action } = {}) => {
+  ipcMain.handle('pip:action', async (_event, { action, text, opacity } = {}) => {
     const mainWin = BrowserWindow.getAllWindows().find(
       (w) => !w.isDestroyed() && !w.getTitle().includes('Live PiP')
     );
@@ -370,6 +412,14 @@ function registerHandlers() {
       if (mainWin) {
         mainWin.webContents.send('pip:stop-agent');
       }
+    } else if (action === 'send-prompt') {
+      if (mainWin && typeof text === 'string' && text.trim()) {
+        mainWin.webContents.send('pip:send-prompt', text.trim());
+      }
+    } else if (action === 'toggle-compact') {
+      return { success: true, compact: togglePipCompact() };
+    } else if (action === 'set-opacity') {
+      setPipOpacity(opacity);
     } else if (action === 'close') {
       hidePipWindow();
     } else if (action === 'show') {

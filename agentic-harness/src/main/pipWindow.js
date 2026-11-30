@@ -2,7 +2,18 @@ const { BrowserWindow, screen } = require('electron');
 const path = require('path');
 
 let pipWindow = null;
-let lastState = { running: false, model: '', statusText: '', previewText: '' };
+let isCompactMode = false;
+let lastState = {
+  running: false,
+  model: '',
+  phase: 'idle',
+  statusText: '',
+  previewText: '',
+  steps: [],
+  tokens: 0,
+  hasQuestion: false,
+  questionPrompt: ''
+};
 
 function createPipWindow() {
   if (pipWindow && !pipWindow.isDestroyed()) {
@@ -10,12 +21,14 @@ function createPipWindow() {
   }
 
   const { width, height, x, y } = screen.getPrimaryDisplay().workArea;
-  const pipWidth = 370;
-  const pipHeight = 220;
+  const pipWidth = 400;
+  const pipHeight = 276;
 
   pipWindow = new BrowserWindow({
     width: pipWidth,
     height: pipHeight,
+    minWidth: 320,
+    minHeight: 112,
     x: x + width - pipWidth - 18,
     y: y + height - pipHeight - 18,
     frame: false,
@@ -23,7 +36,7 @@ function createPipWindow() {
     skipTaskbar: true,
     resizable: true,
     show: false,
-    backgroundColor: '#0b0f19',
+    backgroundColor: '#090d16',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -77,10 +90,31 @@ function isAgentRunning() {
   return Boolean(lastState.running);
 }
 
+function togglePipCompact() {
+  if (!pipWindow || pipWindow.isDestroyed()) return false;
+  isCompactMode = !isCompactMode;
+  const bounds = pipWindow.getBounds();
+  const { width, height, x, y } = screen.getPrimaryDisplay().workArea;
+  const nextW = isCompactMode ? 380 : 400;
+  const nextH = isCompactMode ? 124 : 276;
+  const nextX = Math.min(bounds.x, x + width - nextW - 12);
+  const nextY = Math.max(y + 12, Math.min(bounds.y + (bounds.height - nextH), y + height - nextH - 12));
+  pipWindow.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH });
+  return isCompactMode;
+}
+
+function setPipOpacity(opacity) {
+  if (!pipWindow || pipWindow.isDestroyed()) return;
+  const clamped = Math.max(0.55, Math.min(1, Number(opacity) || 1));
+  pipWindow.setOpacity(clamped);
+}
+
 module.exports = {
   showPipWindow,
   hidePipWindow,
   updatePipState,
-  isAgentRunning
+  isAgentRunning,
+  togglePipCompact,
+  setPipOpacity
 };
 

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { StatusBadge } from '../common/StatusBadge';
 import { MarkdownContent } from './MarkdownContent';
+import { QuestionPromptCard } from './QuestionPromptCard';
 import { useWorkspace } from '../../hooks/useWorkspace';
 
 function stripLeadingEmoji(text = '') {
@@ -79,11 +80,47 @@ export function ChatMessage({ message }) {
     })
     .join('\n');
 
-  const handleCopy = () => {
-    if (!message.content) return;
-    navigator.clipboard?.writeText(message.content);
-    setIsCopied(true);
-    setTimeout(() => setIsCopied(false), 1800);
+  const handleCopy = async () => {
+    const fallbackBlocksText = (Array.isArray(message.blocks) ? message.blocks : [])
+      .filter((b) => b.type === 'text' && b.text)
+      .map((b) => b.text)
+      .join('\n\n');
+    const textToCopy = message.content || fallbackBlocksText;
+    if (!textToCopy) return;
+
+    let copied = false;
+    if (typeof window !== 'undefined' && window.api?.sendMessage) {
+      try {
+        const res = await window.api.sendMessage('clipboard:writeText', { text: textToCopy });
+        if (res?.success) copied = true;
+      } catch (_) {}
+    }
+
+    if (!copied && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(textToCopy);
+        copied = true;
+      } catch (_) {}
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = textToCopy;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (_) {}
+    }
+
+    if (copied) {
+      setIsCopied(true);
+      setTimeout(() => setIsCopied(false), 1800);
+    }
   };
 
   if (isUser) {
@@ -162,6 +199,18 @@ export function ChatMessage({ message }) {
                     className={`chat-message__bubble${message.isError ? ' chat-message__bubble--error' : ''}`}
                   >
                     <MarkdownContent content={block.text} />
+                  </div>
+                );
+              }
+              if (block.type === 'qa') {
+                return (
+                  <div key={`b-${idx}`} className="chat-message__qa-list">
+                    {(block.items || []).map((item, qIdx) => (
+                      <div key={qIdx} className="chat-message__qa-item">
+                        <div className="chat-message__qa-q">{item.question}</div>
+                        <div className="chat-message__qa-a">{item.answer}</div>
+                      </div>
+                    ))}
                   </div>
                 );
               }
@@ -248,6 +297,13 @@ export function ChatMessage({ message }) {
               </div>
             )}
           </div>
+        )}
+
+        {message.questionRequest && message.questionRequest.status === 'pending' && (
+          <QuestionPromptCard
+            key={message.questionRequest.id}
+            questionRequest={message.questionRequest}
+          />
         )}
 
         {message.actionRequest?.type === 'open-project' && (

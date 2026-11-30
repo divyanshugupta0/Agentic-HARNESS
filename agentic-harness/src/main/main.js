@@ -45,16 +45,19 @@ function createWindow() {
   mainWindow.removeMenu();
   mainWindow.setMenuBarVisibility(false);
 
-  // Automatically grant microphone media permission for live audio mode
+  // Automatically grant microphone & clipboard permissions
+  const ALLOWED_PERMISSIONS = new Set([
+    'media',
+    'audioCapture',
+    'microphone',
+    'clipboard-read',
+    'clipboard-sanitized-write'
+  ]);
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
-    return permission === 'media' || permission === 'audioCapture' || permission === 'microphone';
+    return ALLOWED_PERMISSIONS.has(permission);
   });
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    if (permission === 'media' || permission === 'audioCapture' || permission === 'microphone') {
-      callback(true);
-      return;
-    }
-    callback(false);
+    callback(ALLOWED_PERMISSIONS.has(permission));
   });
 
   // Resolve frontend build path: check dev server, workspace frontend/dist, packaged dist, or fallback

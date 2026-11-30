@@ -21,7 +21,8 @@ const TOOL_CATALOG = {
   stagehand: 'stagehand: act(instruction), extract(instruction), observe(instruction)',
   customToolManager: 'customToolManager: listCustomTools(), executeCustomTool(name, args), createCustomTool(spec)',
   subAgent: 'subAgent: spawn(name, role, task, tools?), spawnParallel(tasks), getReport(id?), sendMessage(id, instruction), list(), terminate(id), terminateAll()',
-  chatTool: 'chatTool: renameChat(title) — set a concise 3-5 word title for the current chat in the sidebar'
+  chatTool: 'chatTool: renameChat(title) — set a concise 3-5 word title for the current chat in the sidebar',
+  questionTool: 'questionTool: askUser(question, type?, options?, placeholder?), askMultiple(questions, title?) — types: "single_choice" | "multi_choice" | "confirm" | "text" | "password" | "number"'
 };
 
 const ACTION_TO_TOOL = {
@@ -129,6 +130,9 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
   if (!specs.some((s) => s.startsWith('chatTool:'))) {
     specs.push(TOOL_CATALOG.chatTool);
   }
+  if (!specs.some((s) => s.startsWith('questionTool:'))) {
+    specs.push(TOOL_CATALOG.questionTool);
+  }
 
   const hasDesktopUi = relevantIds.some((id) => id === 'robot' || id === 'ghost' || id === 'windowsOperator');
   const lines = [
@@ -152,6 +156,10 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
       'Sub-Agents: You CAN deploy specialist sub-agents for multi-part, research+execution, or parallel tasks using subAgent.spawn(name, role, task, tools?) or subAgent.spawnParallel([...]). Always review subAgent.getReport(id?) before deciding whether to follow up via subAgent.sendMessage(id, instruction) or clean up via subAgent.terminate(id) / terminateAll().'
     );
   }
+
+  lines.push(
+    'Questioning: When requirements are ambiguous, need user preference/confirmation, or require missing inputs, use questionTool.askUser(question, type, options) or questionTool.askMultiple([...]) (types: single_choice, multi_choice, confirm, text, password, number) instead of guessing. Ask concise, non-repetitive questions (group related questions into one askMultiple call) and NEVER repeat a question the user already answered — proceed immediately with their answer.'
+  );
 
   lines.push(
     'Call a tool with ONLY:\n```tool_call\n{"tool": "<tool>", "action": "<action>", "params": [...]}\n```',

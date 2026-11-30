@@ -17,11 +17,18 @@ const SANDBOX_STORAGE_KEY = 'agentic_harness_sandbox_enabled';
 const GUARDRAILS_STORAGE_KEY = 'agentic_harness_guardrails_enabled';
 
 const TRANSIENT_ERROR_PATTERN = /high demand|spikes in demand|try again later|overloaded|rate limit|too many requests|temporarily unavailable|resource exhausted|service unavailable|capacity|provider returned error|upstream error|bad gateway|gateway timeout/i;
+const CONTEXT_LENGTH_ERROR_PATTERN = /context.?length|maximum context|too many tokens|token limit|prompt is too long|reduce the length|exceeds.*maximum|payload too large|request too large|context window/i;
 
 function isTransientModelError(err, status = 0) {
   if ([429, 502, 503, 504, 529].includes(Number(status))) return true;
   const msg = String(err?.message || err || '');
   return TRANSIENT_ERROR_PATTERN.test(msg);
+}
+
+function isContextLengthError(err, status = 0) {
+  if (Number(status) === 413) return true;
+  const msg = String(err?.message || err || '');
+  return CONTEXT_LENGTH_ERROR_PATTERN.test(msg);
 }
 
 function sleepWithAbort(ms, signal) {
@@ -42,25 +49,60 @@ function sleepWithAbort(ms, signal) {
   });
 }
 
-function compactLoopMessages(loopMessages, protectedPrefixCount, maxChars = 28000) {
+function compactLoopMessages(loopMessages, protectedPrefixCount, maxChars = 24000) {
   const totalChars = () => loopMessages.reduce((sum, m) => sum + String(m?.content || '').length, 0);
-  if (totalChars() <= maxChars) return;
+  if (totalChars() <= maxChars) return false;
 
-  // Compact older tool-result messages while keeping system/history prefix and last 2 turns intact
-  const protectedTailStart = Math.max(protectedPrefixCount, loopMessages.length - 4);
-  for (let i = protectedPrefixCount; i < protectedTailStart; i += 1) {
+  let compactedAny = false;
+  const protectedTailStart = Math.max(1, loopMessages.length - 4);
+
+  // Pass 1: Compact older tool & sub-agent result messages
+  for (let i = Math.max(1, protectedPrefixCount); i < protectedTailStart; i += 1) {
     const msg = loopMessages[i];
     if (
       msg?.role === 'user' &&
       typeof msg.content === 'string' &&
-      msg.content.startsWith('[Tool Result') &&
-      msg.content.length > 350
+      (msg.content.startsWith('[Tool Result') ||
+        msg.content.startsWith('[Sub-Agent') ||
+        msg.content.startsWith('[Deployed Sub-Agents]')) &&
+      msg.content.length > 300
     ) {
       const firstLine = msg.content.split('\n')[0];
       msg.content = `${firstLine}\n[compacted ${msg.content.length} chars]`;
-      if (totalChars() <= maxChars) break;
+      compactedAny = true;
+      if (totalChars() <= maxChars) return true;
     }
   }
+
+  // Pass 2: Compact older assistant tool_call payloads
+  for (let i = Math.max(1, protectedPrefixCount); i < protectedTailStart; i += 1) {
+    const msg = loopMessages[i];
+    if (msg?.role === 'assistant' && typeof msg.content === 'string' && msg.content.length > 300) {
+      msg.content = `${msg.content.slice(0, 180)}\n...[compacted assistant turn]`;
+      compactedAny = true;
+      if (totalChars() <= maxChars) return true;
+    }
+  }
+
+  // Pass 3: Drop oldest middle turns (keeping system prompt [0] and the most recent 4 messages)
+  while (totalChars() > maxChars && loopMessages.length > 5) {
+    loopMessages.splice(1, 1);
+    compactedAny = true;
+  }
+
+  // Pass 4: Hard-cap any remaining oversized non-system message
+  if (totalChars() > maxChars) {
+    for (let i = 1; i < loopMessages.length; i += 1) {
+      const msg = loopMessages[i];
+      if (typeof msg?.content === 'string' && msg.content.length > 2500) {
+        msg.content = `${msg.content.slice(0, 1500)}\n...[compacted for context limit]...\n${msg.content.slice(-600)}`;
+        compactedAny = true;
+        if (totalChars() <= maxChars) break;
+      }
+    }
+  }
+
+  return compactedAny;
 }
 
 class ChatService {
@@ -68,6 +110,7 @@ class ChatService {
     this.conversations = this.loadConversations();
     this.activeConversationId = this.loadActiveConversationId();
     this.activeAbortController = null;
+    this.pendingQuestions = new Map();
     this.activeTarget = providerService.getActiveTarget();
     providerService.subscribe(() => {
       this.activeTarget = providerService.getActiveTarget();
@@ -75,12 +118,36 @@ class ChatService {
   }
 
   abortActiveRun() {
+    if (this.pendingQuestions.size > 0) {
+      this.pendingQuestions.forEach(({ reject }) => {
+        try {
+          reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        } catch (_) {}
+      });
+      this.pendingQuestions.clear();
+    }
+    const conv = this.getActiveConversation();
+    if (conv && Array.isArray(conv.messages)) {
+      for (const m of conv.messages) {
+        if (m?.questionRequest?.status === 'pending') {
+          m.questionRequest = null;
+        }
+      }
+    }
     if (this.activeAbortController) {
       try {
         this.activeAbortController.abort();
       } catch (_) {}
       this.activeAbortController = null;
     }
+  }
+
+  submitQuestionResponse(questionId, payload) {
+    const entry = this.pendingQuestions.get(questionId);
+    if (!entry) return false;
+    this.pendingQuestions.delete(questionId);
+    entry.resolve(payload);
+    return true;
   }
 
   getSecuritySettings() {
@@ -344,10 +411,12 @@ class ChatService {
         ...baseHistory
       ];
       const protectedPrefixCount = loopMessages.length;
+      compactLoopMessages(loopMessages, 1, 24000);
 
-      const maxToolTurns = 15;
+      const maxToolTurns = 30;
       let pendingTurnImages = [];
       let emptyResponseRetries = 0;
+      const askedQuestionAnswers = new Map();
 
       for (let turn = 0; turn < maxToolTurns; turn++) {
         if (abortController.signal.aborted) break;
@@ -507,7 +576,8 @@ class ChatService {
               throw attemptErr;
             }
             const errStatus = attemptErr?.status || responseStatus;
-            if (!isTransientModelError(attemptErr, errStatus) || attempt >= maxTransientRetries) {
+            const isCtxErr = isContextLengthError(attemptErr, errStatus);
+            if ((!isTransientModelError(attemptErr, errStatus) && !isCtxErr) || attempt >= maxTransientRetries) {
               throw attemptErr;
             }
 
@@ -521,6 +591,17 @@ class ChatService {
               .filter((b) => b.type === 'thinking')
               .map((b) => b.text)
               .join('\n\n');
+
+            if (isCtxErr) {
+              const targetChars = Math.max(6000, 14000 - attempt * 3000);
+              const didCompact = compactLoopMessages(loopMessages, 1, targetChars);
+              if (!didCompact && loopMessages.length > 3) {
+                loopMessages.splice(1, Math.max(1, loopMessages.length - 3));
+              }
+              if (onUpdate) onUpdate(conv);
+              continue;
+            }
+
             if (onUpdate) onUpdate(conv);
 
             const backoffMs = Math.min(2000 * Math.pow(2, attempt), 25000) + Math.floor(Math.random() * 500);
@@ -674,6 +755,169 @@ class ChatService {
             return `[Tool Result for chatTool.renameChat]\nChat renamed in sidebar to "${cleanTitle}".`;
           }
 
+          if (toolCall.tool === 'questionTool') {
+            const p = toolCall.params;
+            const normalizeQuestion = (q, idx) => {
+              const obj = typeof q === 'string' ? { question: q, type: 'text' } : (q || {});
+              const rawType = String(obj.type || (Array.isArray(obj.options) && obj.options.length > 0 ? 'single_choice' : 'text')).toLowerCase();
+              const normType =
+                rawType === 'radio' || rawType === 'select'
+                  ? 'single_choice'
+                  : rawType === 'checkbox' || rawType === 'multi' || rawType === 'multiselect'
+                  ? 'multi_choice'
+                  : rawType === 'yes_no' || rawType === 'boolean'
+                  ? 'confirm'
+                  : rawType === 'freeform' || rawType === 'input'
+                  ? 'text'
+                  : rawType === 'secret'
+                  ? 'password'
+                  : rawType;
+              const rawOpts = Array.isArray(obj.options) ? obj.options : [];
+              const options =
+                normType === 'confirm' && rawOpts.length === 0
+                  ? [{ label: 'Yes', value: 'yes' }, { label: 'No', value: 'no' }]
+                  : rawOpts.map((o) => (typeof o === 'string' ? { label: o, value: o } : { label: o.label || o.value || String(o), value: o.value || o.label || String(o), description: o.description || '' }));
+              return {
+                id: obj.id || `q-${idx + 1}`,
+                question: obj.question || obj.prompt || obj.label || 'Please provide input:',
+                type: normType,
+                options,
+                placeholder: obj.placeholder || '',
+                allowOther: obj.allowOther !== false && (normType === 'single_choice' || normType === 'multi_choice'),
+                min: obj.min,
+                max: obj.max,
+                step: obj.step
+              };
+            };
+
+            let title = 'Input Required';
+            let rawQuestions = [];
+            if (toolCall.action === 'askMultiple') {
+              if (Array.isArray(p)) {
+                rawQuestions = Array.isArray(p[0]) ? p[0] : p;
+                if (typeof p[1] === 'string') title = p[1];
+              } else if (p && typeof p === 'object') {
+                rawQuestions = Array.isArray(p.questions) ? p.questions : [p];
+                if (p.title) title = p.title;
+              }
+            } else {
+              if (Array.isArray(p)) {
+                rawQuestions = [
+                  p[0] && typeof p[0] === 'object'
+                    ? p[0]
+                    : { question: p[0], type: p[1], options: p[2], placeholder: p[3] }
+                ];
+              } else if (p && typeof p === 'object') {
+                rawQuestions = [p];
+                if (p.title) title = p.title;
+              } else {
+                rawQuestions = [{ question: String(p || 'Please clarify:'), type: 'text' }];
+              }
+            }
+
+            const allQuestions = rawQuestions.map(normalizeQuestion);
+            const normKey = (txt) => String(txt || '').trim().toLowerCase().replace(/\s+/g, ' ');
+            const cachedEntries = [];
+            const questions = [];
+            for (const q of allQuestions) {
+              const key = normKey(q.question);
+              if (askedQuestionAnswers.has(key)) {
+                cachedEntries.push({ question: q.question, answer: askedQuestionAnswers.get(key) });
+              } else {
+                questions.push(q);
+              }
+            }
+
+            if (questions.length === 0) {
+              const cachedText = cachedEntries
+                .map((e) => `- "${e.question}" → ${JSON.stringify(e.answer)}`)
+                .join('\n');
+              return `[User Answer to questionTool]\nAlready answered earlier:\n${cachedText}\nDo NOT ask the same question again. Proceed with the task using the answer(s) above.`;
+            }
+
+            const qId = `qreq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            const stepLabel = `questionTool.${toolCall.action}(${questions.length} question${questions.length === 1 ? '' : 's'})`;
+            const qBlock = { type: 'tool', label: `${stepLabel} → waiting for user`, status: 'running' };
+            assistantMessage.blocks.push(qBlock);
+            assistantMessage.executionSteps.push(qBlock.label);
+            assistantMessage.questionRequest = {
+              id: qId,
+              title,
+              questions,
+              status: 'pending'
+            };
+            if (onUpdate) onUpdate(conv);
+
+            const answerPayload = await new Promise((resolve, reject) => {
+              if (abortController.signal.aborted) {
+                reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+                return;
+              }
+              this.pendingQuestions.set(qId, { resolve, reject });
+            });
+
+            const resolvedRequest = {
+              ...assistantMessage.questionRequest,
+              status: answerPayload?.cancelled ? 'cancelled' : 'answered',
+              answers: answerPayload?.answers ?? answerPayload
+            };
+            assistantMessage.questionRequest = null;
+
+            const formatAnswerForDisplay = (q, val) => {
+              if (q?.type === 'password') return val ? '••••••••' : '—';
+              if (Array.isArray(val)) {
+                if (val.length === 0) return '—';
+                return val.map((item) => q?.options?.find((o) => o.value === item)?.label || item).join(', ');
+              }
+              if (val === undefined || val === null || String(val).trim() === '') return '—';
+              const matched = q?.options?.find((o) => o.value === val);
+              return matched ? matched.label : String(val);
+            };
+
+            if (!answerPayload?.cancelled) {
+              const qaItems =
+                questions.length === 1
+                  ? [{ question: questions[0].question, answer: formatAnswerForDisplay(questions[0], resolvedRequest.answers) }]
+                  : questions.map((q) => ({
+                      question: q.question,
+                      answer: formatAnswerForDisplay(
+                        q,
+                        resolvedRequest.answers && typeof resolvedRequest.answers === 'object'
+                          ? resolvedRequest.answers[q.id]
+                          : resolvedRequest.answers
+                      )
+                    }));
+              assistantMessage.blocks.push({ type: 'qa', items: qaItems });
+
+              if (questions.length === 1) {
+                askedQuestionAnswers.set(normKey(questions[0].question), resolvedRequest.answers);
+              } else if (resolvedRequest.answers && typeof resolvedRequest.answers === 'object') {
+                for (const q of questions) {
+                  if (q.id in resolvedRequest.answers) {
+                    askedQuestionAnswers.set(normKey(q.question), resolvedRequest.answers[q.id]);
+                  }
+                }
+              }
+            }
+
+            qBlock.status = answerPayload?.cancelled ? 'failed' : 'ok';
+            qBlock.label = `${stepLabel} → ${answerPayload?.cancelled ? 'cancelled' : 'answered'}`;
+            assistantMessage.executionSteps[assistantMessage.executionSteps.length - 1] = qBlock.label;
+            if (onUpdate) onUpdate(conv);
+
+            const freshSummary = answerPayload?.cancelled
+              ? '- User skipped/cancelled the question.'
+              : questions.length === 1
+              ? `- "${questions[0].question}" → ${JSON.stringify(resolvedRequest.answers)}`
+              : questions
+                  .map((q) => `- "${q.question}" → ${JSON.stringify(resolvedRequest.answers?.[q.id] ?? '')}`)
+                  .join('\n');
+            const cachedSummary = cachedEntries.length > 0
+              ? `\nPreviously answered:\n${cachedEntries.map((e) => `- "${e.question}" → ${JSON.stringify(e.answer)}`).join('\n')}`
+              : '';
+            return `[User Answer to questionTool]\n${freshSummary}${cachedSummary}\nDo NOT repeat these questions; proceed directly with the task.`;
+          }
+
           if (toolCall.tool === 'projectTool') {
             const suggestedPath = typeof toolCall.params?.[0] === 'string' ? toolCall.params[0] : '';
             const reason = typeof toolCall.params?.[1] === 'string' ? toolCall.params[1] : '';
@@ -819,6 +1063,7 @@ class ChatService {
 
       this.activeAbortController = null;
       assistantMessage.isExecuting = false;
+      assistantMessage.questionRequest = null;
       if (!assistantMessage.content) {
         const fallback =
           assistantMessage.executionSteps.length > 0
@@ -834,6 +1079,16 @@ class ChatService {
     } catch (err) {
       this.activeAbortController = null;
       assistantMessage.isExecuting = false;
+      assistantMessage.questionRequest = null;
+      for (const b of assistantMessage.blocks) {
+        if (b?.type === 'tool' && b.status === 'running') {
+          b.status = 'failed';
+          if (typeof b.label === 'string' && b.label.includes('waiting for user')) {
+            b.label = b.label.replace('waiting for user', 'stopped');
+          }
+        }
+      }
+      assistantMessage.questionRequest = null;
       liveSubAgentStore.finishTask(err?.name === 'AbortError' ? 'stopped' : 'error', err?.message || '');
       if (err?.name === 'AbortError') {
         if (!assistantMessage.content) {

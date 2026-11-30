@@ -144,11 +144,26 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       const outLen = Math.max(1, Math.floor(merged.length / ratio));
       samples = new Float32Array(outLen);
       for (let i = 0; i < outLen; i++) {
-        const idx = i * ratio;
-        const i0 = Math.floor(idx);
-        const i1 = Math.min(merged.length - 1, i0 + 1);
-        const frac = idx - i0;
-        samples[i] = merged[i0] * (1 - frac) + merged[i1] * frac;
+        const start = Math.floor(i * ratio);
+        const end = Math.min(merged.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += merged[j];
+        samples[i] = sum / (end - start);
+      }
+    }
+
+    // Peak-normalize quiet laptop mics for clear speech recognition
+    let peak = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > peak) peak = a;
+    }
+    if (peak > 0.004) {
+      const gain = Math.min(18, 0.85 / peak);
+      if (gain > 1.05) {
+        for (let i = 0; i < samples.length; i++) {
+          samples[i] *= gain;
+        }
       }
     }
 
@@ -199,6 +214,45 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       body: JSON.stringify({ wavBase64 })
     });
     return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+  };
+
+  const transcribeBestAvailable = async (wavBase64) => {
+    if (!wavBase64) return { success: false, text: '' };
+    const configured = providerService.getConfiguredProviders();
+    const whisperProv = configured.find(
+      (p) =>
+        p.status !== 'error' &&
+        providerService.getApiKey(p.id) &&
+        (p.baseURL?.includes('groq.com') || p.baseURL?.includes('openai.com'))
+    );
+    const geminiProv = configured.find(
+      (p) => p.type === 'gemini' && p.status !== 'error' && providerService.getApiKey(p.id)
+    );
+    const sttProv = whisperProv || geminiProv;
+
+    if (sttProv) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/audio/transcribe-whisper`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            wavBase64,
+            provider: {
+              type: sttProv.type,
+              baseURL: sttProv.baseURL,
+              apiKey: providerService.getApiKey(sttProv.id)
+            },
+            model: sttProv.models?.[0]?.id
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.success) {
+          return data;
+        }
+      } catch (_) {}
+    }
+
+    return await transcribeLocalWav(wavBase64);
   };
 
   const refreshAudioDevices = async () => {
@@ -287,15 +341,15 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       analyser.smoothingTimeConstant = 0.8;
 
       const source = ctx.createMediaStreamSource(stream);
-      // Human speech bandpass filter (140 Hz - 3400 Hz) to reject bass/music/rumble/hiss
+      // 100 Hz - 7500 Hz preserves crisp consonants (s, sh, t, f) for Whisper/STT while cutting rumble
       const highpass = ctx.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 140;
+      highpass.frequency.value = 100;
       highpass.Q.value = 0.707;
 
       const lowpass = ctx.createBiquadFilter();
       lowpass.type = 'lowpass';
-      lowpass.frequency.value = 3400;
+      lowpass.frequency.value = 7500;
       lowpass.Q.value = 0.707;
 
       const processor = ctx.createScriptProcessor(4096, 1, 1);
@@ -391,9 +445,9 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         try {
           setDuplexState('THINKING');
           duplexStateRef.current = 'THINKING';
-          setUserTranscript('Transcribing locally...');
+          setUserTranscript('Transcribing...');
           const wavB64 = encodePcmWavBase64(chunksToProcess, ctx.sampleRate);
-          const sttRes = await transcribeLocalWav(wavB64);
+          const sttRes = await transcribeBestAvailable(wavB64);
 
           if (!sttRes?.success) {
             setCaption(sttRes?.error || 'Local speech recognition failed.');

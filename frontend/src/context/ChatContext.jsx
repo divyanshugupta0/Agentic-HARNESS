@@ -61,11 +61,28 @@ export function ChatProvider({ children }) {
       setAgentStatus('stopped');
       api.send('agent:stop').catch(() => {});
     });
+    const unsubPipPrompt = api.on('pip:send-prompt', (text) => {
+      const clean = typeof text === 'string' ? text.trim() : '';
+      if (!clean) return;
+      const conv = chatService.getActiveConversation();
+      const pendingAssistant = [...(conv?.messages || [])]
+        .reverse()
+        .find((m) => m.role === 'assistant' && m.questionRequest?.status === 'pending');
+      if (pendingAssistant?.questionRequest?.id) {
+        chatService.submitQuestionResponse(pendingAssistant.questionRequest.id, {
+          cancelled: false,
+          answers: clean
+        });
+        return;
+      }
+      sendMessage(clean);
+    });
 
     return () => {
       if (typeof unsubLog === 'function') unsubLog();
       if (typeof unsubResult === 'function') unsubResult();
       if (typeof unsubPipStop === 'function') unsubPipStop();
+      if (typeof unsubPipPrompt === 'function') unsubPipPrompt();
     };
   }, []);
 
@@ -77,23 +94,52 @@ export function ChatProvider({ children }) {
 
   useEffect(() => {
     const running = agentStatus === 'running';
+    const hasQuestion = lastAssistantMsg?.questionRequest?.status === 'pending';
+    let phase = running ? 'streaming' : 'idle';
     let statusText = running ? 'Running...' : 'Completed';
-    if (running && lastBlock?.type === 'thinking') statusText = 'Thinking...';
-    else if (running && lastBlock?.type === 'tool') statusText = lastBlock.label;
-    else if (running && lastBlock?.type === 'text') statusText = 'Streaming response...';
+    if (hasQuestion) {
+      phase = 'waiting';
+      statusText = 'Waiting for your input';
+    } else if (running && lastBlock?.type === 'thinking') {
+      phase = 'thinking';
+      statusText = 'Reasoning & planning...';
+    } else if (running && lastBlock?.type === 'tool') {
+      phase = 'tool';
+      statusText = lastBlock.label;
+    } else if (running && lastBlock?.type === 'text') {
+      phase = 'streaming';
+      statusText = 'Streaming response...';
+    }
 
+    const rawContent = lastAssistantMsg?.content || '';
+    const rawThinking = lastAssistantMsg?.thinking || '';
+    const tokens = Math.max(0, Math.round((rawContent.length + rawThinking.length) / 4));
     const previewText =
-      (lastAssistantMsg?.content || '').slice(-400) ||
-      (lastAssistantMsg?.thinking || '').slice(-300) ||
+      rawContent.slice(-600) ||
+      rawThinking.slice(-400) ||
       (running ? 'Starting agent loop...' : '');
 
     api.send('pip:update', {
       running,
       model: selectedModel || 'Agentic Harness',
+      phase,
       statusText,
-      previewText
+      previewText,
+      steps: (lastAssistantMsg?.executionSteps || []).slice(-4),
+      tokens,
+      hasQuestion,
+      questionPrompt: lastAssistantMsg?.questionRequest?.questions?.[0]?.question || ''
     }).catch(() => {});
-  }, [agentStatus, selectedModel, lastAssistantMsg?.content, lastAssistantMsg?.thinking, lastBlock?.label]);
+  }, [
+    agentStatus,
+    selectedModel,
+    lastAssistantMsg?.content,
+    lastAssistantMsg?.thinking,
+    lastAssistantMsg?.executionSteps?.length,
+    lastAssistantMsg?.questionRequest?.id,
+    lastAssistantMsg?.questionRequest?.status,
+    lastBlock?.label
+  ]);
 
   const selectConversation = (id) => {
     chatService.setActiveConversation(id);
