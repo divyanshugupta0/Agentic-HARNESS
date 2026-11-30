@@ -6,8 +6,6 @@ import { ChatWorkspace } from '../chat/ChatWorkspace';
 import { OrchestrationView } from '../orchestration/OrchestrationView';
 import { FilesWorkspace } from '../files/FilesWorkspace';
 import { Marketplace } from '../marketplace/Marketplace';
-import { WindowsControlView } from '../windows/WindowsControlView';
-import { CustomToolsView } from '../customTools/CustomToolsView';
 import { LiveAudioOverlay } from '../audio/LiveAudioOverlay';
 import { AuthLayout } from '../auth/AuthLayout';
 
@@ -21,8 +19,6 @@ export function MainWorkspace() {
         {currentTab === TABS.CHAT && <ChatWorkspace />}
         {currentTab === TABS.ORCHESTRATION && <OrchestrationView />}
         {currentTab === TABS.FILES && <FilesWorkspace />}
-        {currentTab === TABS.WINDOWS && <WindowsControlView />}
-        {currentTab === TABS.CUSTOM_TOOLS && <CustomToolsView />}
         {currentTab === TABS.MARKETPLACE && <Marketplace />}
       </div>
       <AuthLayout />

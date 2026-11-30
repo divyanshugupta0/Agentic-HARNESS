@@ -1,29 +1,34 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ArrowDown, Loader2, Pause, Play, Square } from 'lucide-react';
+import { ArrowDown, Bot, GitBranch } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
+import { useWorkspace } from '../../hooks/useWorkspace';
+import { TABS } from '../../constants/navigation';
 import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
+import { liveSubAgentStore } from '../../services/multiAgentService';
 import { ChatWelcome } from './ChatWelcome';
 import { ChatMessage } from './ChatMessage';
 import { PromptInput } from './PromptInput';
-import { StatusBadge } from '../common/StatusBadge';
 
 export function ChatWorkspace() {
   const {
     activeConversation,
     sendMessage,
     agentStatus,
-    selectedModel,
-    pauseAgent,
-    resumeAgent,
-    stopAgent
+    selectedModel
   } = useChat();
+  const { setCurrentTab } = useWorkspace();
   const [inputValue, setInputValue] = useState('');
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [subAgentSnap, setSubAgentSnap] = useState(() => liveSubAgentStore.getSnapshot());
 
   const scrollContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const isAtBottomRef = useRef(true);
+
+  useEffect(() => {
+    return liveSubAgentStore.subscribe((snap) => setSubAgentSnap(snap));
+  }, []);
 
   const messages = activeConversation?.messages || [];
   const isEmpty = messages.length === 0;
@@ -89,39 +94,6 @@ export function ChatWorkspace() {
 
   return (
     <div className="chat-workspace" id="chat-workspace-container" style={{ position: 'relative' }}>
-      {(agentStatus === 'running' || agentStatus === 'paused') && (
-        <div className="chat-live-banner" role="status" aria-live="polite">
-          <div className="chat-live-banner__left">
-            <Loader2 size={15} className={agentStatus === 'running' ? 'chat-live-banner__spinner' : ''} />
-            <span>
-              {agentStatus === 'running'
-                ? `Executing mission...`
-                : `Execution paused`}
-            </span>
-            <StatusBadge status={agentStatus} />
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              onClick={agentStatus === 'paused' ? resumeAgent : pauseAgent}
-            >
-              {agentStatus === 'paused' ? <Play size={13} /> : <Pause size={13} />}
-              <span>{agentStatus === 'paused' ? 'Resume' : 'Pause'}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn--danger btn--sm"
-              onClick={stopAgent}
-            >
-              <Square size={12} />
-              <span>Stop</span>
-            </button>
-          </div>
-        </div>
-      )}
-
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
@@ -138,24 +110,65 @@ export function ChatWorkspace() {
         </div>
       </div>
 
-      {showScrollToBottom && (
-        <button
-          type="button"
-          className="chat-scroll-bottom-btn"
-          onClick={() => scrollToBottom('smooth')}
-          title="Jump to latest"
-          aria-label="Jump to latest"
-        >
-          <ArrowDown size={15} />
-        </button>
-      )}
+      <div className="chat-composer-wrapper">
+        {showScrollToBottom && (
+          <button
+            type="button"
+            className="chat-scroll-bottom-btn"
+            onClick={() => scrollToBottom('smooth')}
+            title="Jump to latest"
+            aria-label="Jump to latest"
+          >
+            <ArrowDown size={15} />
+          </button>
+        )}
 
-      <PromptInput
-        inputRef={inputRef}
-        value={inputValue}
-        onChange={setInputValue}
-        onSubmit={handleSubmit}
-      />
+        {/* Antigravity-style Sub-Agent Deployment Bar (only visible when sub-agents are deployed) */}
+        {(() => {
+          const deployedAgents = (subAgentSnap.nodes || []).filter((n) => String(n.id).startsWith('sub-'));
+          if (deployedAgents.length === 0) return null;
+          return (
+            <div className="subagent-dock-bar" id="subagent-status-bar">
+              <div className="subagent-dock-bar__left">
+                <Bot size={13} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
+                <span className="subagent-dock-bar__summary">
+                  <strong>{deployedAgents.length}</strong> Sub-Agent{deployedAgents.length === 1 ? '' : 's'} Deployed
+                </span>
+                {deployedAgents.slice(0, 4).map((ag) => (
+                  <span
+                    key={ag.id}
+                    className={`subagent-dock-chip subagent-dock-chip--${ag.status || 'idle'}`}
+                    title={`${ag.title} (${ag.id}) — ${ag.role}: ${ag.output || ag.summary || ''}`}
+                  >
+                    <span className={`concept-map-node__dot concept-map-node__dot--${ag.status || 'idle'}`} />
+                    <span>{ag.title}</span>
+                  </span>
+                ))}
+                {deployedAgents.length > 4 && (
+                  <span className="mono-chip">+{deployedAgents.length - 4} more</span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="subagent-dock-bar__map-btn"
+                onClick={() => setCurrentTab(TABS.ORCHESTRATION)}
+                title="Open Live Sub-Agent Concept Map"
+              >
+                <GitBranch size={12} />
+                <span>Concept Map</span>
+              </button>
+            </div>
+          );
+        })()}
+
+        <PromptInput
+          inputRef={inputRef}
+          value={inputValue}
+          onChange={setInputValue}
+          onSubmit={handleSubmit}
+        />
+      </div>
     </div>
   );
 }

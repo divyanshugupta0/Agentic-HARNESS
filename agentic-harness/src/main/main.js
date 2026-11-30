@@ -25,6 +25,12 @@ function createWindow() {
     minHeight: 650,
     backgroundColor: devServerUrl ? '#F5F7FC' : '#0a0d14',
     title: devServerUrl ? 'Agentic Harness · Version Updater' : 'Agentic Harness',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: devServerUrl ? '#F5F7FC' : '#0a0d14',
+      symbolColor: devServerUrl ? '#0f172a' : '#f8fafc',
+      height: 38
+    },
     ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true, // Hide menu bar
     webPreferences: {

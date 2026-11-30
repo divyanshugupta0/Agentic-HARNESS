@@ -8,6 +8,13 @@ const fsSync = require('fs');
 const path = require('path');
 const { validateFilePath } = require('../../Guardrails/guardrails');
 
+function pickPath(arg) {
+  if (arg && typeof arg === 'object' && !Array.isArray(arg)) {
+    return arg.path ?? arg.filePath ?? arg.dirPath ?? arg.targetPath ?? '';
+  }
+  return arg;
+}
+
 /**
  * Check if a file or directory exists
  * @param {string} targetPath
@@ -28,9 +35,11 @@ async function fileExists(targetPath) {
  * @param {string} [encoding='utf-8']
  * @returns {Promise<string>}
  */
-async function readFile(filePath, encoding = 'utf-8') {
+async function readFile(filePathOrObj, encoding = 'utf-8') {
+  const filePath = pickPath(filePathOrObj);
+  const enc = filePathOrObj && typeof filePathOrObj === 'object' && filePathOrObj.encoding ? filePathOrObj.encoding : encoding;
   validateFilePath(filePath, null, { throwOnError: true });
-  return await fs.readFile(filePath, encoding);
+  return await fs.readFile(filePath, enc);
 }
 
 /**
@@ -40,11 +49,15 @@ async function readFile(filePath, encoding = 'utf-8') {
  * @param {string} [encoding='utf-8']
  * @returns {Promise<{ success: boolean, path: string, bytesWritten: number }>}
  */
-async function writeFile(filePath, content, encoding = 'utf-8') {
+async function writeFile(filePathOrObj, content, encoding = 'utf-8') {
+  const isObj = filePathOrObj && typeof filePathOrObj === 'object' && !Array.isArray(filePathOrObj);
+  const filePath = pickPath(filePathOrObj);
+  const body = isObj && filePathOrObj.content !== undefined ? filePathOrObj.content : content;
+  const enc = isObj && filePathOrObj.encoding ? filePathOrObj.encoding : encoding;
   validateFilePath(filePath, null, { throwOnError: true });
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(filePath, content, encoding);
+  await fs.writeFile(filePath, body, enc);
   const stats = await fs.stat(filePath);
   return { success: true, path: path.resolve(filePath), bytesWritten: stats.size };
 }
@@ -55,11 +68,14 @@ async function writeFile(filePath, content, encoding = 'utf-8') {
  * @param {string} content
  * @returns {Promise<{ success: boolean }>}
  */
-async function appendFile(filePath, content) {
+async function appendFile(filePathOrObj, content) {
+  const isObj = filePathOrObj && typeof filePathOrObj === 'object' && !Array.isArray(filePathOrObj);
+  const filePath = pickPath(filePathOrObj);
+  const body = isObj && filePathOrObj.content !== undefined ? filePathOrObj.content : content;
   validateFilePath(filePath, null, { throwOnError: true });
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
-  await fs.appendFile(filePath, content, 'utf-8');
+  await fs.appendFile(filePath, body, 'utf-8');
   return { success: true };
 }
 
@@ -103,7 +119,10 @@ async function deleteDirectory(dirPath, recursive = true) {
  * @param {Object} [options] - { recursive: false, maxDepth: 2 }
  * @returns {Promise<Array<{ name: string, path: string, isDirectory: boolean, size: number, modified: Date }>>}
  */
-async function listDirectory(dirPath = '.', options = {}) {
+async function listDirectory(dirPathOrObj = '.', options = {}) {
+  const isObj = dirPathOrObj && typeof dirPathOrObj === 'object' && !Array.isArray(dirPathOrObj);
+  const dirPath = pickPath(dirPathOrObj) || '.';
+  const opts = isObj ? { ...dirPathOrObj, ...(options || {}) } : (options || {});
   validateFilePath(dirPath, null, { throwOnError: true });
   const resolved = path.resolve(dirPath);
   const entries = await fs.readdir(resolved, { withFileTypes: true });
@@ -129,10 +148,10 @@ async function listDirectory(dirPath = '.', options = {}) {
     };
     results.push(item);
 
-    if (options.recursive && entry.isDirectory() && (!options.maxDepth || options.maxDepth > 1)) {
+    if (opts.recursive && entry.isDirectory() && (!opts.maxDepth || opts.maxDepth > 1)) {
       const subEntries = await listDirectory(fullPath, {
-        ...options,
-        maxDepth: options.maxDepth ? options.maxDepth - 1 : undefined
+        ...opts,
+        maxDepth: opts.maxDepth ? opts.maxDepth - 1 : undefined
       });
       results.push(...subEntries);
     }

@@ -19,7 +19,9 @@ const TOOL_CATALOG = {
   playwright: 'playwright: navigate(url), click(selector), type(selector, text), screenshot(path), getContent()',
   browserUse: 'browserUse: runBrowserAgent(task), getInteractiveElements(), getAgentState()',
   stagehand: 'stagehand: act(instruction), extract(instruction), observe(instruction)',
-  customToolManager: 'customToolManager: listCustomTools(), executeCustomTool(name, args), createCustomTool(spec)'
+  customToolManager: 'customToolManager: listCustomTools(), executeCustomTool(name, args), createCustomTool(spec)',
+  subAgent: 'subAgent: spawn(name, role, task, tools?), spawnParallel(tasks), getReport(id?), sendMessage(id, instruction), list(), terminate(id), terminateAll()',
+  chatTool: 'chatTool: renameChat(title) — set a concise 3-5 word title for the current chat in the sidebar'
 };
 
 const ACTION_TO_TOOL = {
@@ -121,6 +123,13 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
     return 'You are Agentic Harness, a fast, concise AI assistant.';
   }
 
+  if (!specs.some((s) => s.startsWith('subAgent:'))) {
+    specs.push(TOOL_CATALOG.subAgent);
+  }
+  if (!specs.some((s) => s.startsWith('chatTool:'))) {
+    specs.push(TOOL_CATALOG.chatTool);
+  }
+
   const hasDesktopUi = relevantIds.some((id) => id === 'robot' || id === 'ghost' || id === 'windowsOperator');
   const lines = [
     'You are Agentic Harness, a fast autonomous AI assistant with direct local OS, desktop, shell, and file tools.',
@@ -135,6 +144,12 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
   if (hasDesktopUi) {
     lines.push(
       'Desktop UI: use windowsOperator.launchApp("code") to open VS Code or other apps, windowsOperator.seeScreen() for exact (x,y) click coordinates (text-only UIA+OCR), and batch multi-step actions + onError/onFailed/onSuccess/retries in ONE robot.runSequence([...]) call. Focus target window before typing.'
+    );
+  }
+
+  if (relevantIds.includes('subAgent') || specs.some((s) => s.startsWith('subAgent:'))) {
+    lines.push(
+      'Sub-Agents: You CAN deploy specialist sub-agents for multi-part, research+execution, or parallel tasks using subAgent.spawn(name, role, task, tools?) or subAgent.spawnParallel([...]). Always review subAgent.getReport(id?) before deciding whether to follow up via subAgent.sendMessage(id, instruction) or clean up via subAgent.terminate(id) / terminateAll().'
     );
   }
 

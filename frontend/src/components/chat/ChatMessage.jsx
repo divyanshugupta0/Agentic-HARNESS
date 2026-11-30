@@ -113,10 +113,18 @@ export function ChatMessage({ message }) {
           {message.content && <div className="chat-message__bubble">{message.content}</div>}
           <div className="chat-message__meta">
             <span>{message.timestamp}</span>
+            {message.content && (
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="chat-message__action-btn"
+                title="Copy message"
+              >
+                {isCopied ? <Check size={12} color="var(--status-success)" /> : <Copy size={12} />}
+                <span>{isCopied ? 'Copied' : 'Copy'}</span>
+              </button>
+            )}
           </div>
-        </div>
-        <div className="chat-message__avatar" aria-hidden="true">
-          <User size={15} />
         </div>
       </div>
     );
@@ -124,9 +132,6 @@ export function ChatMessage({ message }) {
 
   return (
     <div className="chat-message chat-message--assistant">
-      <div className={`chat-message__avatar${message.isExecuting ? ' chat-message__avatar--active' : ''}`}>
-        {message.isError ? <AlertTriangle size={15} /> : <Bot size={15} />}
-      </div>
 
       <div className="chat-message__content">
         {hasBlocks ? (

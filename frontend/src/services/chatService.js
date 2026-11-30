@@ -6,12 +6,15 @@
 import { api } from './api.js';
 import { providerService } from './providerService.js';
 import { fileService } from './fileService.js';
+import { liveSubAgentStore, executeLiveSubAgent, messageLiveSubAgent } from './multiAgentService.js';
 import { createDiagnostic, ERROR_CATEGORIES } from '../utils/diagnostics.js';
 import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../utils/toolLoop.js';
 
 const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 const CHAT_STORAGE_KEY = 'agentic_harness_conversations';
 const ACTIVE_CONV_KEY = 'agentic_harness_active_conv';
+const SANDBOX_STORAGE_KEY = 'agentic_harness_sandbox_enabled';
+const GUARDRAILS_STORAGE_KEY = 'agentic_harness_guardrails_enabled';
 
 const TRANSIENT_ERROR_PATTERN = /high demand|spikes in demand|try again later|overloaded|rate limit|too many requests|temporarily unavailable|resource exhausted|service unavailable|capacity|provider returned error|upstream error|bad gateway|gateway timeout/i;
 
@@ -80,6 +83,34 @@ class ChatService {
     }
   }
 
+  getSecuritySettings() {
+    try {
+      if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') {
+        return { sandboxEnabled: false, guardrailsEnabled: true };
+      }
+      const sb = localStorage.getItem(SANDBOX_STORAGE_KEY);
+      const gr = localStorage.getItem(GUARDRAILS_STORAGE_KEY);
+      return {
+        sandboxEnabled: sb === 'true',
+        guardrailsEnabled: gr === null ? true : gr === 'true'
+      };
+    } catch (_) {
+      return { sandboxEnabled: false, guardrailsEnabled: true };
+    }
+  }
+
+  setSecuritySettings({ sandboxEnabled, guardrailsEnabled }) {
+    try {
+      if (typeof localStorage === 'undefined' || typeof localStorage.setItem !== 'function') return;
+      if (typeof sandboxEnabled === 'boolean') {
+        localStorage.setItem(SANDBOX_STORAGE_KEY, String(sandboxEnabled));
+      }
+      if (typeof guardrailsEnabled === 'boolean') {
+        localStorage.setItem(GUARDRAILS_STORAGE_KEY, String(guardrailsEnabled));
+      }
+    } catch (_) {}
+  }
+
   loadConversations() {
     try {
       if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return [];
@@ -100,6 +131,8 @@ class ChatService {
       localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(this.conversations));
       if (this.activeConversationId) {
         localStorage.setItem(ACTIVE_CONV_KEY, this.activeConversationId);
+      } else if (typeof localStorage.removeItem === 'function') {
+        localStorage.removeItem(ACTIVE_CONV_KEY);
       }
     } catch (e) {
       console.warn('Failed to save conversations', e);
@@ -144,6 +177,9 @@ class ChatService {
   }
 
   deleteConversation(id) {
+    if (this.activeConversationId === id) {
+      this.abortActiveRun();
+    }
     this.conversations = this.conversations.filter((c) => c.id !== id);
     if (this.activeConversationId === id) {
       this.activeConversationId = this.conversations[0]?.id || null;
@@ -151,13 +187,52 @@ class ChatService {
     this.saveConversations();
   }
 
-  renameConversation(id, newTitle) {
+  renameConversation(id, newTitle, animate = false) {
     const conv = this.conversations.find((c) => c.id === id);
     if (conv) {
       conv.title = newTitle;
       conv.updatedAt = new Date().toISOString();
       this.saveConversations();
+      if (animate && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('chat:title-animate', { detail: { id: conv.id, title: newTitle } }));
+      }
     }
+  }
+
+  async autoTitleConversation(conv, userPrompt, target, onUpdate) {
+    try {
+      if (!conv || conv._customTitled) return;
+      const res = await fetch(`${API_BASE_URL}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: {
+            type: target.provider.type,
+            baseURL: target.provider.baseURL,
+            apiKey: target.apiKey
+          },
+          model: target.model.id,
+          messages: [
+            {
+              role: 'system',
+              content: 'Generate a concise 3 to 5 word title for this chat. Output ONLY the plain title, no quotes or punctuation.'
+            },
+            { role: 'user', content: String(userPrompt || '').slice(0, 300) }
+          ]
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      const rawTitle = String(data?.content || '')
+        .replace(/^["'`]+|["'`]+$/g, '')
+        .replace(/\r?\n.*/s, '')
+        .trim()
+        .slice(0, 48);
+      if (res.ok && data?.success && rawTitle && !conv._customTitled) {
+        conv._customTitled = true;
+        this.renameConversation(conv.id, rawTitle, true);
+        if (onUpdate) onUpdate(conv);
+      }
+    } catch (_) {}
   }
 
   async sendMessage(content, { modelId = null, tools = [], images = [], files = [], onUpdate } = {}) {
@@ -235,6 +310,7 @@ class ChatService {
     };
 
     conv.messages.push(assistantMessage);
+    liveSubAgentStore.startTask(content);
     if (onUpdate) onUpdate(conv);
 
     this.abortActiveRun();
@@ -479,6 +555,125 @@ class ChatService {
         let mutatedFiles = false;
 
         const runSingleTool = async (toolCall) => {
+          if (toolCall.tool === 'subAgent') {
+            const p = toolCall.params;
+            if (toolCall.action === 'list' || toolCall.action === 'status') {
+              const agents = liveSubAgentStore.listSubAgents();
+              const stepLabel = `subAgent.list() → ${agents.length} deployed`;
+              assistantMessage.blocks.push({ type: 'tool', label: stepLabel, status: 'ok' });
+              assistantMessage.executionSteps.push(stepLabel);
+              if (onUpdate) onUpdate(conv);
+              return `[Deployed Sub-Agents]\n${JSON.stringify(agents)}`;
+            }
+            if (toolCall.action === 'getReport' || toolCall.action === 'report') {
+              const targetId = Array.isArray(p) ? p[0] : p?.id || p?.agentId || null;
+              const rep = liveSubAgentStore.getReport(targetId);
+              const stepLabel = `subAgent.getReport(${targetId ? `"${targetId}"` : 'all'}) → ${rep.success ? 'ok' : 'failed'}`;
+              assistantMessage.blocks.push({ type: 'tool', label: stepLabel, status: rep.success ? 'ok' : 'failed' });
+              assistantMessage.executionSteps.push(stepLabel);
+              if (onUpdate) onUpdate(conv);
+              return `[Sub-Agent Report]\n${JSON.stringify(rep).slice(0, 3500)}`;
+            }
+            if (toolCall.action === 'sendMessage' || toolCall.action === 'message') {
+              const targetId = Array.isArray(p) ? p[0] : p?.id || p?.agentId;
+              const instruction = Array.isArray(p) ? p[1] : p?.instruction || p?.message || p?.task;
+              const stepLabel = `subAgent.sendMessage("${targetId}")`;
+              const msgBlock = { type: 'tool', label: stepLabel, status: 'running' };
+              assistantMessage.blocks.push(msgBlock);
+              assistantMessage.executionSteps.push(stepLabel);
+              if (onUpdate) onUpdate(conv);
+              const res = await messageLiveSubAgent({
+                id: targetId,
+                instruction,
+                selectedModel,
+                activeTools,
+                signal: abortController.signal
+              });
+              msgBlock.status = res.success ? 'ok' : 'failed';
+              msgBlock.label = `subAgent.sendMessage("${targetId}") → ${res.success ? 'ok' : 'failed'}`;
+              assistantMessage.executionSteps[assistantMessage.executionSteps.length - 1] = msgBlock.label;
+              if (onUpdate) onUpdate(conv);
+              return `[Sub-Agent Follow-Up Result]\n${JSON.stringify(res).slice(0, 3500)}`;
+            }
+            if (toolCall.action === 'terminateAll' || toolCall.action === 'clear') {
+              const current = liveSubAgentStore.listSubAgents();
+              const terminated = current.map((a) => liveSubAgentStore.terminateSubAgent(a.id));
+              const stepLabel = `subAgent.terminateAll() → ${terminated.length} terminated`;
+              assistantMessage.blocks.push({ type: 'tool', label: stepLabel, status: 'ok' });
+              assistantMessage.executionSteps.push(stepLabel);
+              if (onUpdate) onUpdate(conv);
+              return `[Sub-Agent TerminateAll]\n${JSON.stringify({ terminatedCount: terminated.length })}`;
+            }
+            if (['terminate', 'delete', 'kill', 'remove'].includes(toolCall.action)) {
+              const targetId = Array.isArray(p) ? p[0] : p?.id || p?.agentId || p;
+              const res = liveSubAgentStore.terminateSubAgent(targetId);
+              const stepLabel = `subAgent.terminate("${targetId}") → ${res.success ? 'ok' : 'failed'}`;
+              assistantMessage.blocks.push({ type: 'tool', label: stepLabel, status: res.success ? 'ok' : 'failed' });
+              assistantMessage.executionSteps.push(stepLabel);
+              if (onUpdate) onUpdate(conv);
+              return `[Sub-Agent Terminate Result]\n${JSON.stringify(res)}`;
+            }
+
+            const tasks =
+              toolCall.action === 'spawnParallel'
+                ? (Array.isArray(p?.[0]) ? p[0] : Array.isArray(p) ? p : [p]).filter(Boolean)
+                : [
+                    Array.isArray(p)
+                      ? { name: p[0], role: p[1], task: p[2] }
+                      : p && typeof p === 'object'
+                      ? p
+                      : { name: 'Sub-Agent', role: 'Specialist', task: String(p || '') }
+                  ];
+
+            const labelNames = tasks.map((t) => t?.name || 'Sub-Agent').join(', ');
+            const subBlock = {
+              type: 'tool',
+              label: `subAgent.${toolCall.action}(${labelNames})`,
+              status: 'running'
+            };
+            assistantMessage.blocks.push(subBlock);
+            assistantMessage.executionSteps.push(subBlock.label);
+            if (onUpdate) onUpdate(conv);
+
+            const startedAt = Date.now();
+            const subResults = await Promise.all(
+              tasks.map((t) =>
+                executeLiveSubAgent({
+                  name: t?.name || 'Sub-Agent',
+                  role: t?.role || 'Specialist Sub-Agent',
+                  task: t?.task || t?.prompt || String(t || ''),
+                  selectedModel,
+                  activeTools: Array.isArray(t?.tools) && t.tools.length > 0 ? t.tools : activeTools,
+                  signal: abortController.signal
+                })
+              )
+            );
+            const elapsedMs = Date.now() - startedAt;
+            const allOk = subResults.every((r) => r.success);
+            subBlock.status = allOk ? 'ok' : 'failed';
+            subBlock.label = `subAgent.${toolCall.action}(${labelNames}) → ${allOk ? 'ok' : 'failed'} (${elapsedMs}ms)`;
+            assistantMessage.executionSteps[assistantMessage.executionSteps.length - 1] = subBlock.label;
+            if (onUpdate) onUpdate(conv);
+            return `[Sub-Agent Results]\n${JSON.stringify(subResults).slice(0, 3500)}`;
+          }
+
+          if (toolCall.tool === 'chatTool') {
+            const rawTitle = Array.isArray(toolCall.params)
+              ? toolCall.params[0]
+              : toolCall.params?.title || toolCall.params?.name || toolCall.params;
+            const cleanTitle = String(rawTitle || '').replace(/^["'`]+|["'`]+$/g, '').trim().slice(0, 52);
+            if (!cleanTitle) {
+              return '[Tool Result for chatTool.renameChat]\nError: Title must be a non-empty string.';
+            }
+            conv._customTitled = true;
+            this.renameConversation(conv.id, cleanTitle, true);
+            const stepLabel = `chatTool.renameChat("${cleanTitle}") → ok`;
+            assistantMessage.blocks.push({ type: 'tool', label: stepLabel, status: 'ok' });
+            assistantMessage.executionSteps.push(stepLabel);
+            if (onUpdate) onUpdate(conv);
+            return `[Tool Result for chatTool.renameChat]\nChat renamed in sidebar to "${cleanTitle}".`;
+          }
+
           if (toolCall.tool === 'projectTool') {
             const suggestedPath = typeof toolCall.params?.[0] === 'string' ? toolCall.params[0] : '';
             const reason = typeof toolCall.params?.[1] === 'string' ? toolCall.params[1] : '';
@@ -506,11 +701,48 @@ class ChatService {
           if (onUpdate) onUpdate(conv);
 
           const startedAt = Date.now();
-          const toolRes = await api.send('tool:execute', toolCall).catch((e) => ({
+          const sec = this.getSecuritySettings();
+          const workerNodeId = `worker-${toolCall.tool}`;
+          liveSubAgentStore.upsertNode({
+            id: workerNodeId,
+            title: toolCall.tool,
+            role: `${toolCall.action} worker`,
+            kind: 'resource',
+            level: 1,
+            status: 'running',
+            output: `Running ${toolCall.tool}.${toolCall.action}(${shortArgs})`
+          });
+          liveSubAgentStore.addEdge({
+            id: `edge-coord-${workerNodeId}`,
+            from: 'coordinator',
+            to: workerNodeId,
+            label: toolCall.action
+          });
+          const toolRes = await api.send('tool:execute', {
+            ...toolCall,
+            options: {
+              sandboxed: sec.sandboxEnabled,
+              guardrails: sec.guardrailsEnabled
+            }
+          }).catch((e) => ({
             success: false,
             error: e.message
           }));
           const elapsedMs = toolRes?.durationMs ?? (Date.now() - startedAt);
+          liveSubAgentStore.upsertNode({
+            id: workerNodeId,
+            status: toolRes?.success ? 'completed' : 'error',
+            output: toolRes?.success
+              ? `${toolCall.action} ok (${elapsedMs}ms)`
+              : toolRes?.error || 'Failed'
+          });
+          liveSubAgentStore.addHandoff({
+            from: 'Coordinator',
+            to: toolCall.tool,
+            label: toolCall.action,
+            payload: toolRes?.success ? `ok (${elapsedMs}ms)` : toolRes?.error || 'failed',
+            status: toolRes?.success ? 'completed' : 'stopped'
+          });
 
           const rawResult = toolRes?.result ?? toolRes;
           if (toolRes?.success && rawResult && typeof rawResult === 'object') {
@@ -595,9 +827,14 @@ class ChatService {
         assistantMessage.content = fallback;
         assistantMessage.blocks.push({ type: 'text', text: fallback });
       }
+      liveSubAgentStore.finishTask('completed', assistantMessage.content.slice(0, 240));
+      if (!conv._customTitled && conv.messages.filter((m) => m.role === 'user').length === 1) {
+        this.autoTitleConversation(conv, content, target, onUpdate);
+      }
     } catch (err) {
       this.activeAbortController = null;
       assistantMessage.isExecuting = false;
+      liveSubAgentStore.finishTask(err?.name === 'AbortError' ? 'stopped' : 'error', err?.message || '');
       if (err?.name === 'AbortError') {
         if (!assistantMessage.content) {
           const stoppedMsg = '*Generation stopped by user.*';

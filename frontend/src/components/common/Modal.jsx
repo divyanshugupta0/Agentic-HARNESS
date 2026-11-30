@@ -2,10 +2,24 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
+let openModalCount = 0;
+
 /**
  * Reusable Accessible Modal Component
  */
 export function Modal({ isOpen, onClose, title, children, footer, id, maxWidth = '520px' }) {
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    openModalCount += 1;
+    window.dispatchEvent(new CustomEvent('app:modal-open-change', { detail: { hasOpenModal: true } }));
+    return () => {
+      openModalCount = Math.max(0, openModalCount - 1);
+      window.dispatchEvent(
+        new CustomEvent('app:modal-open-change', { detail: { hasOpenModal: openModalCount > 0 } })
+      );
+    };
+  }, [isOpen]);
+
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && isOpen) {

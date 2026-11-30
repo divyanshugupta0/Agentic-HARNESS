@@ -92,11 +92,24 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   useEffect(() => {
     if (isOpen) {
       startSession();
+      if (typeof window !== 'undefined' && window.api?.sendMessage) {
+        window.api.sendMessage('window:setTheme', {
+          mode: 'dark',
+          backgroundColor: '#07090f',
+          symbolColor: '#f8fafc'
+        }).catch(() => {});
+      }
     } else {
       stopSession();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('app:sync-window-theme'));
+      }
     }
     return () => {
       stopSession();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('app:sync-window-theme'));
+      }
     };
   }, [isOpen]);
 
@@ -923,6 +936,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
   const selectedVoice = VOICE_OPTIONS.find((v) => v.id === voicePersona) || VOICE_OPTIONS[0];
   const modelLabel = activeTarget?.model?.name || 'No Model Selected';
+  const isElectron = typeof window !== 'undefined' && Boolean(window.api?.sendMessage);
 
   if (!isOpen) return null;
 
@@ -947,9 +961,10 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '20px 28px',
+          padding: isElectron ? '46px 28px 16px' : '20px 28px',
           position: 'relative',
-          zIndex: 2
+          zIndex: 2,
+          WebkitAppRegion: 'drag'
         }}
       >
         <div
@@ -992,7 +1007,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', position: 'relative' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', position: 'relative', WebkitAppRegion: 'no-drag' }}>
           <button
             type="button"
             onClick={() => setShowConfig((prev) => !prev)}

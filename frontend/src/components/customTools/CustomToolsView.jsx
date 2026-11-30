@@ -12,9 +12,32 @@ import {
   CheckCircle2,
   Clock,
   Terminal,
-  FileCode
+  FileCode,
+  Copy,
+  Download
 } from 'lucide-react';
 import { api } from '../../services/api';
+
+const TOOL_TEMPLATES = [
+  {
+    label: 'JSON Formatter',
+    name: 'formatJsonPayload',
+    description: 'Validates and pretty-prints any JSON string or object.',
+    code: 'module.exports = async function(args) {\n  const raw = typeof args?.input === "string" ? JSON.parse(args.input) : (args?.input ?? args);\n  return { formatted: JSON.stringify(raw, null, 2) };\n};'
+  },
+  {
+    label: 'HTTP Health Check',
+    name: 'checkEndpointStatus',
+    description: 'Fetches a URL and reports HTTP status and response time.',
+    code: 'module.exports = async function(args) {\n  const t0 = Date.now();\n  const res = await fetch(args?.url || "http://localhost:3001/health");\n  return { ok: res.ok, status: res.status, latencyMs: Date.now() - t0 };\n};'
+  },
+  {
+    label: 'Text Stats',
+    name: 'analyzeTextMetrics',
+    description: 'Counts words, lines, and characters in provided text.',
+    code: 'module.exports = async function(args) {\n  const text = String(args?.text || "");\n  return { chars: text.length, words: text.trim() ? text.trim().split(/\\s+/).length : 0, lines: text ? text.split(/\\r?\\n/).length : 0 };\n};'
+  }
+];
 
 /**
  * Custom AI Tools View & Security Verification Gate
@@ -196,7 +219,34 @@ export function CustomToolsView() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          {tools.some((t) => t.status === 'PENDING_VERIFICATION') && (
+            <button
+              type="button"
+              onClick={async () => {
+                const pending = tools.filter((t) => t.status === 'PENDING_VERIFICATION');
+                for (const t of pending) {
+                  await handleVerify(t.name);
+                }
+              }}
+              style={{
+                padding: '8px 12px',
+                backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                color: 'var(--accent-emerald)',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                borderRadius: '8px',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+            >
+              <ShieldCheck size={14} />
+              <span>Verify All Pending</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={loadTools}
@@ -429,6 +479,38 @@ export function CustomToolsView() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        setNewToolName(`${tool.name}_copy`);
+                        setNewToolDesc(tool.description || '');
+                        setNewToolCode(tool.code || '');
+                        setModalMode('CREATE');
+                        setActiveToolForModal({});
+                      }}
+                      className="btn-icon"
+                      title="Duplicate Tool"
+                      style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}
+                    >
+                      <Copy size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const blob = new Blob([JSON.stringify(tool, null, 2)], { type: 'application/json' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `${tool.name}.tool.json`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="btn-icon"
+                      title="Export Tool JSON"
+                      style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}
+                    >
+                      <Download size={14} />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleDelete(tool.name)}
                       className="btn-icon"
                       title="Delete Custom Tool"
@@ -570,9 +652,35 @@ export function CustomToolsView() {
                   />
                 </div>
                 <div style={{ marginBottom: '18px' }}>
-                  <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                    Tool JavaScript Implementation
-                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px', flexWrap: 'wrap' }}>
+                    <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                      Tool JavaScript Implementation
+                    </label>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {TOOL_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.name}
+                          type="button"
+                          onClick={() => {
+                            setNewToolName(tpl.name);
+                            setNewToolDesc(tpl.description);
+                            setNewToolCode(tpl.code);
+                          }}
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: '9999px',
+                            border: '1px solid var(--border-subtle)',
+                            backgroundColor: 'var(--bg-tertiary)',
+                            color: 'var(--text-secondary)',
+                            fontSize: '10.5px',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          + {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <textarea
                     rows={8}
                     value={newToolCode}

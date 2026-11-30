@@ -108,6 +108,10 @@ export function ChatProvider({ children }) {
   };
 
   const deleteConversation = (id) => {
+    if (id === activeConversationId && agentStatus === 'running') {
+      chatService.abortActiveRun();
+      setAgentStatus('idle');
+    }
     chatService.deleteConversation(id);
     setConversations([...chatService.getConversations()]);
     setActiveConversationId(chatService.getActiveConversation()?.id || null);

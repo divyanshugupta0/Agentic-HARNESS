@@ -19,6 +19,7 @@ import { useWorkspace } from '../../hooks/useWorkspace';
 import { useChat } from '../../hooks/useChat';
 import { useAuth } from '../../hooks/useAuth';
 import { TABS } from '../../constants/navigation';
+import { liveSubAgentStore } from '../../services/multiAgentService';
 import { groupConversationsByDate } from '../../utils/formatDate';
 import { getAuthProviderLabel } from '../../utils/userProfile';
 import { Modal } from '../common/Modal';
@@ -27,7 +28,7 @@ import { SettingsModal } from '../settings/SettingsModal';
 const PRIMARY_NAV = [
   { id: TABS.CHAT, label: 'Agent Workspace', icon: MessageSquare },
   { id: TABS.ORCHESTRATION, label: 'Orchestration', icon: GitBranch },
-  { id: TABS.FILES, label: 'Workspace Files', icon: FolderOpen },
+  { id: TABS.FILES, label: 'Editor', icon: FolderOpen },
   { id: TABS.MARKETPLACE, label: 'Marketplace', icon: LayoutGrid }
 ];
 
@@ -38,7 +39,8 @@ export function Sidebar() {
     isSidebarCollapsed,
     isMobileSidebarOpen,
     toggleSidebar,
-    closeMobileSidebar
+    closeMobileSidebar,
+    projectRoot
   } = useWorkspace();
   const {
     conversations,
@@ -47,19 +49,63 @@ export function Sidebar() {
     createNewChat,
     deleteConversation,
     renameConversation,
+    agentStatus,
     searchQuery,
     setSearchQuery
   } = useChat();
   const { user, isAuthenticated, signOut, openSignInModal } = useAuth();
+  const [subAgentSnap, setSubAgentSnap] = useState(() => liveSubAgentStore.getSnapshot());
 
   useEffect(() => {
     if (isAuthenticated) setCurrentTab(TABS.CHAT);
   }, [isAuthenticated, setCurrentTab]);
 
+  useEffect(() => {
+    return liveSubAgentStore.subscribe((snap) => setSubAgentSnap(snap));
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchModalOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const [typingState, setTypingState] = useState(null); // { id, text }
+
+  useEffect(() => {
+    let intervalId = null;
+    const onAnimateTitle = (e) => {
+      const { id, title } = e.detail || {};
+      if (!id || !title) return;
+      if (intervalId) clearInterval(intervalId);
+      let idx = 0;
+      setTypingState({ id, text: '' });
+      intervalId = setInterval(() => {
+        idx += 1;
+        if (idx >= title.length) {
+          clearInterval(intervalId);
+          intervalId = null;
+          setTypingState(null);
+        } else {
+          setTypingState({ id, text: title.slice(0, idx) });
+        }
+      }, 24);
+    };
+    window.addEventListener('chat:title-animate', onAnimateTitle);
+    return () => {
+      window.removeEventListener('chat:title-animate', onAnimateTitle);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, []);
 
   useEffect(() => {
     const handleShortcut = (e) => {
@@ -108,8 +154,8 @@ export function Sidebar() {
 
   const filteredConversations = searchQuery
     ? conversations.filter((c) =>
-        c.title.toLowerCase().includes(searchQuery.toLowerCase())
-      )
+      c.title.toLowerCase().includes(searchQuery.toLowerCase())
+    )
     : null;
 
   const renderConversationRow = (conv) => {
@@ -154,7 +200,9 @@ export function Sidebar() {
                 autoFocus
               />
             ) : (
-              <span className="sidebar__item-title">{conv.title}</span>
+              <span className="sidebar__item-title">
+                {typingState && typingState.id === conv.id ? `${typingState.text}▍` : conv.title}
+              </span>
             )}
 
             <div className="sidebar__item-actions">
@@ -194,11 +242,15 @@ export function Sidebar() {
                     type="button"
                     className="btn-icon"
                     style={{ width: '22px', height: '22px' }}
+                    onMouseDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
+                      e.preventDefault();
+                      if (editingId === conv.id) setEditingId(null);
                       deleteConversation(conv.id);
                     }}
                     title="Delete mission"
+                    aria-label={`Delete ${conv.title}`}
                   >
                     <Trash2 size={11} />
                   </button>
@@ -213,39 +265,30 @@ export function Sidebar() {
 
   return (
     <aside
-      className={`sidebar ${isSidebarCollapsed ? 'sidebar--collapsed' : ''} ${
-        isMobileSidebarOpen ? 'sidebar--mobile-open' : ''
-      }`}
+      className={`sidebar ${isSidebarCollapsed ? 'sidebar--collapsed' : ''} ${isMobileSidebarOpen ? 'sidebar--mobile-open' : ''
+        }`}
       id="sidebar-container"
     >
       {/* Top Section: Brand & Logo */}
       <div className="sidebar__header">
         <div className="sidebar__brand">
           <div className="sidebar__logo-badge">
-            <Bot size={18} />
+            <Bot size={17} />
           </div>
           {!isSidebarCollapsed && (
             <div className="sidebar__brand-meta">
-              <span className="sidebar__brand-text">Agentic Harness</span>
-              <span className="sidebar__brand-sub">Autonomous AI Platform</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span className="sidebar__brand-text">Agentic Harness</span>
+                <span className={`sidebar__status-pill sidebar__status-pill--${agentStatus}`}>
+                  {agentStatus === 'running' ? 'LIVE' : 'READY'}
+                </span>
+              </div>
+              <span className="sidebar__brand-sub" title={projectRoot?.path || 'No workspace open'}>
+                {projectRoot?.name ? `Workspace: ${projectRoot.name}` : 'Local Desktop Runtime'}
+              </span>
             </div>
           )}
         </div>
-
-        <button
-          type="button"
-          className="btn-icon sidebar__mobile-close"
-          onClick={() => {
-            if (isMobileSidebarOpen) {
-              closeMobileSidebar();
-            } else {
-              toggleSidebar();
-            }
-          }}
-          aria-label="Close sidebar"
-        >
-          <X size={17} />
-        </button>
       </div>
 
       {/* Actions: New Mission & Search */}
@@ -277,9 +320,11 @@ export function Sidebar() {
 
       {/* Platform Navigation Links */}
       <nav className="sidebar__nav" aria-label="Platform sections">
+        {!isSidebarCollapsed && <span className="sidebar__section-label">Harness</span>}
         {PRIMARY_NAV.map((item) => {
           const Icon = item.icon;
           const active = currentTab === item.id;
+          const deployedCount = (subAgentSnap.nodes || []).filter((n) => String(n.id).startsWith('sub-')).length;
           return (
             <button
               key={item.id}
@@ -288,8 +333,11 @@ export function Sidebar() {
               onClick={() => handleSelectNav(item.id)}
               title={item.label}
             >
-              <Icon size={16} style={{ flexShrink: 0 }} />
-              {!isSidebarCollapsed && <span>{item.label}</span>}
+              <Icon size={15} style={{ flexShrink: 0 }} />
+              {!isSidebarCollapsed && <span style={{ flex: 1, textAlign: 'left' }}>{item.label}</span>}
+              {!isSidebarCollapsed && item.id === TABS.ORCHESTRATION && deployedCount > 0 && (
+                <span className="sidebar__nav-badge">{deployedCount}</span>
+              )}
             </button>
           );
         })}
@@ -297,6 +345,12 @@ export function Sidebar() {
 
       {/* Middle Section: Scrollable Mission History */}
       <div className="sidebar__history" id="sidebar-history-list">
+        {!isSidebarCollapsed && conversations.length > 0 && !filteredConversations && (
+          <div className="sidebar__history-header">
+            <span className="sidebar__section-label">Missions</span>
+            <span className="sidebar__history-count">{conversations.length}</span>
+          </div>
+        )}
         {filteredConversations ? (
           <div className="sidebar__group">
             {!isSidebarCollapsed && (
@@ -446,10 +500,10 @@ export function Sidebar() {
             {conversations.filter((c) =>
               c.title.toLowerCase().includes(searchQuery.toLowerCase())
             ).length === 0 && (
-              <div className="sidebar__empty-history">
-                No matching missions found.
-              </div>
-            )}
+                <div className="sidebar__empty-history">
+                  No matching missions found.
+                </div>
+              )}
           </div>
         </div>
       </Modal>

@@ -12,17 +12,72 @@ import { WorkspaceProvider } from './context/WorkspaceContext';
 import { ChatProvider } from './context/ChatContext';
 import { Workspace } from './pages/Workspace';
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '12px',
+            padding: '24px',
+            backgroundColor: '#0a0d14',
+            color: '#f8fafc',
+            textAlign: 'center'
+          }}
+        >
+          <h2 style={{ margin: 0, fontSize: '18px' }}>Workspace recovered from a UI error</h2>
+          <p style={{ margin: 0, fontSize: '13px', color: '#94a3b8', maxWidth: '480px' }}>
+            {this.state.error?.message || 'Unexpected rendering error'}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              padding: '8px 16px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: '#38bdf8',
+              color: '#04121f',
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            Reload App
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <WorkspaceProvider>
-          <ChatProvider>
-            <Workspace />
-          </ChatProvider>
-        </WorkspaceProvider>
-      </AuthProvider>
-    </ThemeProvider>
+    <AppErrorBoundary>
+      <ThemeProvider>
+        <AuthProvider>
+          <WorkspaceProvider>
+            <ChatProvider>
+              <Workspace />
+            </ChatProvider>
+          </WorkspaceProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </AppErrorBoundary>
   );
 }
 

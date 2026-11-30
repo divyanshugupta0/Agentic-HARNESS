@@ -13,5 +13,6 @@ export const BUILTIN_TOOLS = [
   { id: 'stagehand', name: 'Stagehand AI Browser', description: 'AI-driven browser automation with act(), extract(), observe() (browserbase/stagehand)', active: true },
   { id: 'customToolManager', name: 'Custom AI Tools (Verified)', description: 'AI-generated custom tools saved on device with mandatory first-time verification', active: true },
   { id: 'personaPlex', name: 'PersonaPlex Live Audio', description: 'Natural, simultaneous listening and speaking with real-time barge-in and backchanneling (NVIDIA)', active: true },
-  { id: 'webSearch', name: 'Web Search', description: 'Search web indexes for live developer documentation and technical guides', active: true }
+  { id: 'webSearch', name: 'Web Search', description: 'Search web indexes for live developer documentation and technical guides', active: true },
+  { id: 'subAgent', name: 'Sub-Agent Orchestrator', description: 'Deploy, inspect reports, message, and terminate specialist sub-agents in real time (spawn, spawnParallel, getReport, sendMessage, list, terminate)', active: true }
 ];

@@ -89,6 +89,18 @@ function getContrastForeground(color) {
   return luminance > 0.179 ? '#111827' : '#f3f6fb';
 }
 
+function blendHexWithRgba(baseHex, overlayRgb, alpha) {
+  const clean = String(baseHex || '').replace('#', '');
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return baseHex;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const nr = Math.round(r * (1 - alpha) + overlayRgb[0] * alpha);
+  const ng = Math.round(g * (1 - alpha) + overlayRgb[1] * alpha);
+  const nb = Math.round(b * (1 - alpha) + overlayRgb[2] * alpha);
+  return `#${[nr, ng, nb].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
 export function ThemeProvider({ children }) {
   const [appearance, setAppearance] = useState(readAppearance);
   const resolvedTheme = appearance.mode === 'system' ? 'light' : appearance.mode;
@@ -133,9 +145,10 @@ export function ThemeProvider({ children }) {
     root.setAttribute('data-theme', resolvedTheme);
     root.setAttribute('data-color-theme', appearance.colorTheme);
     const claudeLight = resolvedTheme === 'light' && (appearance.colorTheme === 'default' || appearance.colorTheme === 'light');
+    const surfaceColor = claudeLight ? '#F3F1EA' : palette.surface;
     root.style.setProperty('--bg-primary', claudeLight ? '#FAF9F6' : background);
     root.style.setProperty('--background', background);
-    root.style.setProperty('--bg-secondary', claudeLight ? '#F3F1EA' : palette.surface);
+    root.style.setProperty('--bg-secondary', surfaceColor);
     root.style.setProperty('--bg-tertiary', claudeLight ? '#F1EFE8' : palette.elevated);
     root.style.setProperty('--bg-elevated', claudeLight ? '#FFFFFF' : palette.elevated);
     root.style.setProperty('--bg-input', claudeLight ? '#FFFFFF' : palette.surface);
@@ -166,6 +179,38 @@ export function ThemeProvider({ children }) {
     } catch (_error) {
       // Appearance still applies for this session when persistent storage is unavailable.
     }
+
+    if (typeof window !== 'undefined' && window.api?.sendMessage) {
+      document.body?.classList?.add('is-electron');
+      let modalOpen = false;
+      const syncWindowTheme = () => {
+        const bgColor = modalOpen
+          ? blendHexWithRgba(
+              surfaceColor,
+              claudeLight ? [41, 40, 36] : resolvedTheme === 'dark' ? [4, 6, 10] : [15, 23, 42],
+              claudeLight ? 0.4 : resolvedTheme === 'dark' ? 0.82 : 0.4
+            )
+          : surfaceColor;
+        const symColor = modalOpen && resolvedTheme === 'dark' ? '#e2e8f0' : foreground;
+        window.api.sendMessage('window:setTheme', {
+          mode: resolvedTheme,
+          backgroundColor: bgColor,
+          symbolColor: symColor
+        }).catch(() => {});
+      };
+      const onModalChange = (e) => {
+        modalOpen = Boolean(e?.detail?.hasOpenModal);
+        syncWindowTheme();
+      };
+      syncWindowTheme();
+      window.addEventListener('app:sync-window-theme', syncWindowTheme);
+      window.addEventListener('app:modal-open-change', onModalChange);
+      return () => {
+        window.removeEventListener('app:sync-window-theme', syncWindowTheme);
+        window.removeEventListener('app:modal-open-change', onModalChange);
+      };
+    }
+    return undefined;
   }, [appearance, resolvedTheme]);
 
   const value = useMemo(() => ({

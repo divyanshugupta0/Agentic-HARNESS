@@ -1,31 +1,88 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Wrench, Square, Pause, Play, Check, Sparkles, Mic, FileText } from 'lucide-react';
+import { ArrowUp, Paperclip, Wrench, Square, Check, Sparkles, Mic, FileText, Shield, Box, ChevronDown, ChevronRight, ArrowLeft, Search, Cpu } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
 import { useWorkspace } from '../../hooks/useWorkspace';
+import { chatService } from '../../services/chatService';
+import { providerService } from '../../services/providerService';
 import { BUILTIN_TOOLS } from '../../constants/tools';
-import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
+import { Modal } from '../common/Modal';
+
+const VISION_MODEL_PATTERN =
+  /gemini|gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-4-vision|\bo1\b|\bo3\b|\bo4\b|claude-3|claude-4|claude-sonnet|claude-opus|claude-haiku|llama-3\.2-11b-vision|llama-3\.2-90b-vision|llama-4|qwen2-vl|qwen2\.5-vl|qwen2\.5vl|qwen3-vl|llava|moondream|minicpm-v|pixtral|gemma-?3|internvl|phi-3\.5-vision|phi-4-multimodal|grok-2-vision|grok-vision|vision|\bvl\b/i;
+
+function isVisionCapableModel(modelObj) {
+  if (!modelObj) return false;
+  if (modelObj.vision === true) return true;
+  if (Array.isArray(modelObj.capabilities) && modelObj.capabilities.includes('vision')) return true;
+  if (Array.isArray(modelObj.modalities) && modelObj.modalities.includes('image')) return true;
+  const idOrName = `${modelObj.id || ''} ${modelObj.name || ''}`;
+  return VISION_MODEL_PATTERN.test(idOrName);
+}
 
 export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   const {
     agentStatus,
     stopAgent,
-    pauseAgent,
-    resumeAgent,
     activeTools,
     toggleTool,
-    selectedModel
+    selectedModel,
+    setSelectedModel
   } = useChat();
   const { openLiveAudio } = useWorkspace();
   const [isToolsPopoverOpen, setIsToolsPopoverOpen] = useState(false);
+  const [isModelModalOpen, setIsModelModalOpen] = useState(false);
+  const [availableModels, setAvailableModels] = useState(() => providerService.getAvailableModels());
+  const [configuredProviders, setConfiguredProviders] = useState(() => providerService.getConfiguredProviders());
+  const [activeProviderId, setActiveProviderId] = useState(null);
+  const [modelSearch, setModelSearch] = useState('');
   const [fileAttachments, setFileAttachments] = useState([]);
   const [imageAttachments, setImageAttachments] = useState([]);
+  const [imageNotice, setImageNotice] = useState('');
+  const [sandboxEnabled, setSandboxEnabled] = useState(() => chatService.getSecuritySettings().sandboxEnabled);
+  const [guardrailsEnabled, setGuardrailsEnabled] = useState(() => chatService.getSecuritySettings().guardrailsEnabled);
   const fileInputRef = useRef(null);
   const popoverRef = useRef(null);
 
+  useEffect(() => {
+    return providerService.subscribe(() => {
+      setAvailableModels(providerService.getAvailableModels());
+      setConfiguredProviders(providerService.getConfiguredProviders());
+    });
+  }, []);
+
+  const toggleSandbox = () => {
+    setSandboxEnabled((prev) => {
+      const next = !prev;
+      chatService.setSecuritySettings({ sandboxEnabled: next });
+      return next;
+    });
+  };
+
+  const toggleGuardrails = () => {
+    setGuardrailsEnabled((prev) => {
+      const next = !prev;
+      chatService.setSecuritySettings({ guardrailsEnabled: next });
+      return next;
+    });
+  };
+
   const isRunning = agentStatus === 'running';
   const isPaused = agentStatus === 'paused';
-  const activeModelObj =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0] || MODEL_UNAVAILABLE;
+  const activeModelObj = availableModels.find((m) => m.id === selectedModel) || availableModels[0] || null;
+  const supportsVision = isVisionCapableModel(activeModelObj);
+  const selectedProvider = configuredProviders.find((p) => p.id === activeProviderId) || null;
+
+  useEffect(() => {
+    if (supportsVision && imageNotice) {
+      setImageNotice('');
+    }
+  }, [supportsVision, imageNotice]);
+
+  const closeModelModal = () => {
+    setIsModelModalOpen(false);
+    setActiveProviderId(null);
+    setModelSearch('');
+  };
 
   useEffect(() => {
     if (!isToolsPopoverOpen) return undefined;
@@ -153,13 +210,26 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
     }
   };
 
+  const showNonVisionNotice = () => {
+    setImageNotice(
+      `Image input is disabled for "${activeModelObj?.name || 'current model'}". Switch to a vision model (e.g. Gemini, GPT-4o, Claude, Qwen-VL, LLaVA).`
+    );
+    setTimeout(() => setImageNotice(''), 4500);
+  };
+
   const handleFileSelect = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.type && file.type.startsWith('image/')) {
-      addImageFile(file);
-    } else {
-      addDocumentFile(file);
+    const files = Array.from(e.target.files || []);
+    for (const file of files) {
+      if (file.type && file.type.startsWith('image/')) {
+        if (!supportsVision) {
+          showNonVisionNotice();
+        } else {
+          setImageNotice('');
+          addImageFile(file);
+        }
+      } else {
+        addDocumentFile(file);
+      }
     }
     e.target.value = '';
   };
@@ -169,15 +239,60 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
     if (!items) return;
     for (const item of items) {
       if (item.type && item.type.startsWith('image/')) {
+        if (!supportsVision) {
+          e.preventDefault();
+          showNonVisionNotice();
+          return;
+        }
         const file = item.getAsFile();
-        if (file) addImageFile(file);
+        if (file) {
+          setImageNotice('');
+          addImageFile(file);
+        }
+      }
+    }
+  };
+
+  const handleDrop = (e) => {
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    for (const file of files) {
+      if (file.type && file.type.startsWith('image/')) {
+        if (!supportsVision) {
+          showNonVisionNotice();
+        } else {
+          setImageNotice('');
+          addImageFile(file);
+        }
+      } else {
+        addDocumentFile(file);
       }
     }
   };
 
   return (
     <div className="prompt-composer" id="chat-prompt-composer">
-      <div className="prompt-composer__box">
+      <div
+        className="prompt-composer__box"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={handleDrop}
+      >
+        {imageNotice && (
+          <div
+            role="alert"
+            style={{
+              fontSize: '11.5px',
+              color: 'var(--accent-amber, #f59e0b)',
+              backgroundColor: 'rgba(245, 158, 11, 0.08)',
+              border: '1px solid rgba(245, 158, 11, 0.25)',
+              borderRadius: '8px',
+              padding: '6px 10px'
+            }}
+          >
+            {imageNotice}
+          </div>
+        )}
         {imageAttachments.length > 0 && (
           <div className="prompt-composer__images-bar">
             {imageAttachments.map((img) => (
@@ -246,7 +361,12 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
             {/* Attachment Button */}
             <input
               type="file"
-              accept=".pdf,image/*,.txt,.md,.js,.jsx,.ts,.tsx,.json,.py,.java,.css,.html,.yml,.yaml,.sql,.csv,.doc,.docx"
+              accept={
+                supportsVision
+                  ? '.pdf,image/*,.txt,.md,.js,.jsx,.ts,.tsx,.json,.py,.java,.css,.html,.yml,.yaml,.sql,.csv,.doc,.docx'
+                  : '.pdf,.txt,.md,.js,.jsx,.ts,.tsx,.json,.py,.java,.css,.html,.yml,.yaml,.sql,.csv,.doc,.docx'
+              }
+              multiple
               ref={fileInputRef}
               style={{ display: 'none' }}
               onChange={handleFileSelect}
@@ -255,26 +375,10 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
               type="button"
               className="btn-icon"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach local file context"
+              title={supportsVision ? 'Attach file or image (Vision active)' : 'Attach local file context (Active model is text-only)'}
               id="prompt-attach-file-btn"
             >
               <Paperclip size={16} />
-            </button>
-
-            {/* PersonaPlex Live Audio Button */}
-            <button
-              type="button"
-              className="btn-icon"
-              onClick={openLiveAudio}
-              title="Launch PersonaPlex Live Audio (Full-Duplex Speech)"
-              style={{
-                color: 'var(--accent-cyan)',
-                backgroundColor: 'rgba(56, 189, 248, 0.1)',
-                borderRadius: '6px'
-              }}
-              id="prompt-live-audio-btn"
-            >
-              <Mic size={15} />
             </button>
 
             {/* Tools Selector Popover Toggle */}
@@ -371,50 +475,229 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
               )}
             </div>
 
-            <span className="mono-chip" style={{ display: 'inline-flex' }}>
-              <Sparkles size={11} style={{ color: 'var(--accent-color, var(--accent-cyan))' }} />
-              {activeModelObj.name}
-            </span>
-          </div>
-
-          {/* Right Action: Send or Stop/Pause */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            {isRunning && (
-              <>
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={isPaused ? resumeAgent : pauseAgent}
-                  title={isPaused ? 'Resume execution' : 'Pause execution'}
-                  style={{ color: 'var(--accent-amber)' }}
-                >
-                  {isPaused ? <Play size={16} /> : <Pause size={16} />}
-                </button>
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={stopAgent}
-                  title="Stop agent run"
-                  style={{ color: 'var(--accent-rose)' }}
-                >
-                  <Square size={16} />
-                </button>
-              </>
-            )}
-
             <button
               type="button"
-              id="chat-send-button"
-              className="prompt-composer__send-btn"
-              disabled={(!value.trim() && fileAttachments.length === 0 && imageAttachments.length === 0) || isRunning}
-              onClick={dispatchSubmit}
-              title="Send message (Enter)"
+              className="prompt-composer__tool-badge"
+              onClick={() => setIsModelModalOpen(true)}
+              title="Change active foundation model"
+              id="prompt-model-selector"
             >
-              <ArrowUp size={17} />
+              <Sparkles size={12} style={{ color: 'var(--accent-color, var(--accent-cyan))' }} />
+              <span>{activeModelObj ? activeModelObj.name : 'No Model Configured'}</span>
+              <ChevronDown size={11} />
             </button>
+
+            {/* Sandbox iPhone-style Toggle */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sandboxEnabled}
+              onClick={toggleSandbox}
+              className={`prompt-composer__ios-toggle ${sandboxEnabled ? 'prompt-composer__ios-toggle--on' : ''}`}
+              title={`Sandbox ${sandboxEnabled ? 'ON' : 'OFF'} (isolate shell commands in Docker sandbox)`}
+              id="prompt-sandbox-toggle"
+            >
+              <Box size={12} style={{ color: sandboxEnabled ? '#34c759' : 'var(--text-muted)' }} />
+              <span>Sandbox</span>
+              <span className={`ios-switch ${sandboxEnabled ? 'ios-switch--on' : ''}`}>
+                <span className="ios-switch__thumb" />
+              </span>
+            </button>
+
+            {/* Guardrails iPhone-style Toggle */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={guardrailsEnabled}
+              onClick={toggleGuardrails}
+              className={`prompt-composer__ios-toggle ${guardrailsEnabled ? 'prompt-composer__ios-toggle--on' : ''}`}
+              title={`Guardrails ${guardrailsEnabled ? 'ON' : 'OFF'} (pre/post safety checks & output redaction)`}
+              id="prompt-guardrails-toggle"
+            >
+              <Shield size={12} style={{ color: guardrailsEnabled ? '#34c759' : 'var(--text-muted)' }} />
+              <span>Guardrails</span>
+              <span className={`ios-switch ${guardrailsEnabled ? 'ios-switch--on' : ''}`}>
+                <span className="ios-switch__thumb" />
+              </span>
+            </button>
+          </div>
+
+          {/* Right Action: Single Stop / Send / Mic Button (ChatGPT-style) */}
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            {isRunning || isPaused ? (
+              <button
+                type="button"
+                id="chat-stop-button"
+                className="prompt-composer__send-btn"
+                onClick={stopAgent}
+                title="Stop agent run"
+                aria-label="Stop agent run"
+                style={{ backgroundColor: 'var(--accent-rose, #ef4444)', color: '#ffffff' }}
+              >
+                <Square size={14} fill="currentColor" />
+              </button>
+            ) : value.trim() || fileAttachments.length > 0 || imageAttachments.length > 0 ? (
+              <button
+                type="button"
+                id="chat-send-button"
+                className="prompt-composer__send-btn"
+                onClick={dispatchSubmit}
+                title="Send message (Enter)"
+                aria-label="Send message"
+              >
+                <ArrowUp size={17} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                id="prompt-live-audio-btn"
+                className="prompt-composer__send-btn"
+                onClick={openLiveAudio}
+                title="Launch Live Voice Mode"
+                aria-label="Launch Live Voice Mode"
+              >
+                <Mic size={17} />
+              </button>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Model Selection Modal */}
+      <Modal
+        isOpen={isModelModalOpen}
+        onClose={closeModelModal}
+        title={selectedProvider ? selectedProvider.name : 'Select AI Agent Foundation Model'}
+        id="model-selector-modal"
+      >
+        <div className="model-picker">
+          {configuredProviders.length === 0 ? (
+            <div className="model-picker__empty">
+              <p>
+                No providers configured. Add an API key in Settings to unlock models.
+              </p>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => {
+                  closeModelModal();
+                  window.dispatchEvent(new CustomEvent('app:open-settings'));
+                }}
+              >
+                Open Settings
+              </button>
+            </div>
+          ) : !selectedProvider ? (
+            <div className="model-picker__list">
+              {configuredProviders.map((prov) => {
+                const hasActiveModel = (prov.models || []).some((m) => m.id === selectedModel);
+                return (
+                  <button
+                    key={prov.id}
+                    type="button"
+                    className={`model-picker__provider-row${hasActiveModel ? ' model-picker__provider-row--active' : ''}`}
+                    onClick={() => {
+                      setActiveProviderId(prov.id);
+                      setModelSearch('');
+                    }}
+                  >
+                    <div className="model-picker__provider-left">
+                      <span className="model-picker__provider-icon">
+                        <Cpu size={16} />
+                      </span>
+                      <span className="model-picker__provider-name">{prov.name}</span>
+                    </div>
+                    <ChevronRight size={16} className="model-picker__arrow" />
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="model-picker__models-view">
+              <div className="model-picker__toolbar">
+                <button
+                  type="button"
+                  className="model-picker__back-btn"
+                  onClick={() => {
+                    setActiveProviderId(null);
+                    setModelSearch('');
+                  }}
+                >
+                  <ArrowLeft size={14} />
+                  <span>Providers</span>
+                </button>
+
+                <div className="model-picker__search">
+                  <Search size={14} className="model-picker__search-icon" />
+                  <input
+                    type="text"
+                    className="model-picker__search-input"
+                    placeholder={`Search ${selectedProvider.name} models...`}
+                    value={modelSearch}
+                    onChange={(e) => setModelSearch(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              <div className="model-picker__models-list">
+                {(() => {
+                  const q = modelSearch.trim().toLowerCase();
+                  const filtered = (selectedProvider.models || []).filter(
+                    (m) =>
+                      !q ||
+                      m.name.toLowerCase().includes(q) ||
+                      m.id.toLowerCase().includes(q) ||
+                      (m.tag && m.tag.toLowerCase().includes(q))
+                  );
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="model-picker__empty">
+                        <p>No models match "{modelSearch}".</p>
+                      </div>
+                    );
+                  }
+                  return filtered.map((model) => {
+                    const isSelected = selectedModel === model.id;
+                    return (
+                      <button
+                        key={model.id}
+                        type="button"
+                        className={`model-picker__model-row${isSelected ? ' model-picker__model-row--selected' : ''}`}
+                        onClick={() => {
+                          providerService.setActiveTarget({
+                            providerId: selectedProvider.id,
+                            modelId: model.id
+                          });
+                          setSelectedModel(model.id);
+                          closeModelModal();
+                        }}
+                      >
+                        <div className="model-picker__model-info">
+                          <span className="model-picker__model-name">{model.name}</span>
+                          <span className="model-picker__model-meta">
+                            {model.id} • Context: {model.context || 'Standard'}
+                          </span>
+                        </div>
+                        <div className="model-picker__model-right">
+                          <span
+                            className={`model-picker__tag${
+                              model.tag === 'Free' ? ' model-picker__tag--free' : ''
+                            }`}
+                          >
+                            {model.tag || 'Ready'}
+                          </span>
+                          {isSelected && <Check size={15} className="model-picker__check" />}
+                        </div>
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

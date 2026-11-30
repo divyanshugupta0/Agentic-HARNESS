@@ -1,5 +1,5 @@
 // IPC handlers for main process
-const { ipcMain, session, shell, dialog, BrowserWindow } = require('electron');
+const { ipcMain, session, shell, dialog, BrowserWindow, nativeTheme } = require('electron');
 const { showPipWindow, hidePipWindow, updatePipState } = require('./pipWindow');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -44,6 +44,28 @@ function registerHandlers() {
     openExternal: (url) => shell.openExternal(url)
   });
   ipcMain.handle('auth:open-social-login', (_event, provider) => openSocialLogin(provider));
+
+  ipcMain.handle('window:setTheme', (event, { mode, backgroundColor, symbolColor } = {}) => {
+    try {
+      nativeTheme.themeSource = mode === 'light' ? 'light' : 'dark';
+      const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getAllWindows()[0];
+      if (win && !win.isDestroyed()) {
+        if (backgroundColor) {
+          try { win.setBackgroundColor(backgroundColor); } catch (_) {}
+        }
+        if (typeof win.setTitleBarOverlay === 'function') {
+          win.setTitleBarOverlay({
+            color: backgroundColor || (mode === 'light' ? '#F3F1EA' : '#0a0d14'),
+            symbolColor: symbolColor || (mode === 'light' ? '#1f2328' : '#f8fafc'),
+            height: 38
+          });
+        }
+      }
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
   ipcMain.handle('auth:credential', async (_event, { action, name, email, password } = {}) => {
     if (!['login', 'signup'].includes(action)) {
       throw new Error('Unsupported authentication action');
@@ -128,7 +150,7 @@ function registerHandlers() {
           if (!activeRun || runState.stopped || runState.paused) return;
           try {
             sender.send('agent:log', current.msg);
-          } catch (e) {}
+          } catch (e) { }
           executeNextStep();
         }, current.delay);
       } else {
@@ -141,7 +163,7 @@ function registerHandlers() {
         };
         try {
           sender.send('agent:result', result);
-        } catch (e) {}
+        } catch (e) { }
         activeRun = null;
       }
     }
@@ -159,7 +181,7 @@ function registerHandlers() {
       stopActiveRun();
       try {
         event.sender.send('agent:log', '🛑 Agent execution stopped by supervisor.');
-      } catch (e) {}
+      } catch (e) { }
       activeRun = null;
     }
     return { status: 'stopped' };
@@ -173,7 +195,7 @@ function registerHandlers() {
       activeRun.agent.pause();
       try {
         event.sender.send('agent:log', '⏸️ Agent execution paused.');
-      } catch (e) {}
+      } catch (e) { }
     }
     return { status: 'paused' };
   });
@@ -185,7 +207,7 @@ function registerHandlers() {
       activeRun.agent.resume();
       try {
         event.sender.send('agent:log', '▶️ Agent execution resumed.');
-      } catch (e) {}
+      } catch (e) { }
     }
     return { status: 'resumed' };
   });
@@ -275,14 +297,14 @@ function registerHandlers() {
             updatedAt: stat.mtime.toISOString(),
             isDirty: false
           });
-        } catch (_) {}
+        } catch (_) { }
       }
     };
 
     walk(resolved);
     try {
       process.chdir(resolved);
-    } catch (_) {}
+    } catch (_) { }
     return {
       success: true,
       projectPath: resolved,
@@ -357,9 +379,9 @@ function registerHandlers() {
   });
 
   // Universal Tool Execution IPC Handler
-  ipcMain.handle('tool:execute', async (event, { tool, action, params }) => {
+  ipcMain.handle('tool:execute', async (event, { tool, action, params, options }) => {
     try {
-      const result = await executeTool(tool, action, params);
+      const result = await executeTool(tool, action, params, options);
       return result;
     } catch (err) {
       return { success: false, error: err.message };

@@ -185,10 +185,17 @@ const TOOL_SCHEMAS = [
  * @param {Object} [options]
  */
 async function executeTool(toolName, action, params = [], options = {}) {
-  const { allowedTools = Object.keys(TOOL_REGISTRY), redactOutput = true } = options;
+  const {
+    allowedTools = Object.keys(TOOL_REGISTRY),
+    redactOutput = true,
+    guardrails = true,
+    sandboxed = false
+  } = options || {};
 
   // 1. Guardrail validation
-  validateToolExecution(toolName, { action, params }, allowedTools, { throwOnError: true });
+  if (guardrails !== false) {
+    validateToolExecution(toolName, { action, params }, allowedTools, { throwOnError: true });
+  }
 
   const targetTool = TOOL_REGISTRY[toolName];
   if (!targetTool) {
@@ -201,7 +208,14 @@ async function executeTool(toolName, action, params = [], options = {}) {
   }
 
   const startTime = Date.now();
-  const args = Array.isArray(params) ? params : [params];
+  let args = Array.isArray(params) ? [...params] : [params];
+  if (sandboxed === true && toolName === 'shellTool' && action === 'runCommand') {
+    if (args.length === 1 && args[0] && typeof args[0] === 'object' && !Array.isArray(args[0])) {
+      args[0] = { ...args[0], sandboxed: true };
+    } else if (args.length >= 1) {
+      args[1] = { ...(args[1] || {}), sandboxed: true };
+    }
+  }
 
   // 2. Execute action
   const rawResult = await fn(...args);
@@ -209,7 +223,7 @@ async function executeTool(toolName, action, params = [], options = {}) {
 
   // 3. Post-execution output sanitization
   let sanitizedResult = rawResult;
-  if (redactOutput && typeof rawResult === 'string') {
+  if (guardrails !== false && redactOutput && typeof rawResult === 'string') {
     const outCheck = validateOutput(rawResult, { redact: true });
     sanitizedResult = outCheck.sanitized;
   }

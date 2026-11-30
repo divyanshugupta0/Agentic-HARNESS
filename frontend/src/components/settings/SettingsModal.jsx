@@ -5,7 +5,8 @@ import {
   Key,
   Sliders,
   Cpu,
-  Shield
+  Shield,
+  Wrench
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -13,6 +14,7 @@ import { ApiProvidersSettings } from './ApiProvidersSettings';
 import { GeneralSettings } from './GeneralSettings';
 import { ModelsSettings } from './ModelsSettings';
 import { PrivacySettings } from './PrivacySettings';
+import { CustomToolsView } from '../customTools/CustomToolsView';
 import { SETTINGS_CATEGORIES as RAW_CATEGORIES } from '../../constants/navigation';
 
 const ICON_MAP = {
@@ -20,13 +22,19 @@ const ICON_MAP = {
   providers: Key,
   models: Cpu,
   appearance: SunMoon,
-  privacy: Shield
+  privacy: Shield,
+  'custom-tools': Wrench
 };
 
 export const SETTINGS_CATEGORIES = RAW_CATEGORIES.map((cat) => ({
   ...cat,
   icon: ICON_MAP[cat.id] || Sliders
 }));
+
+const MODAL_SETTINGS_NAV = [
+  ...SETTINGS_CATEGORIES,
+  { id: 'custom-tools', label: 'Custom Tools', icon: Wrench }
+];
 
 export function SettingsModal({
   isOpen,
@@ -52,7 +60,7 @@ export function SettingsModal({
           </button>
           <span className="settings-sidebar__category">Workspace</span>
 
-          {SETTINGS_CATEGORIES.map((cat) => {
+          {MODAL_SETTINGS_NAV.map((cat) => {
             const Icon = cat.icon;
             const isActive = activePage === cat.id;
 
@@ -79,6 +87,7 @@ export function SettingsModal({
           )}
           {activePage === 'appearance' && <AppearanceSettings />}
           {activePage === 'privacy' && <PrivacySettings />}
+          {activePage === 'custom-tools' && <CustomToolsView />}
         </main>
       </div>
     </Modal>
