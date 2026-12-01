@@ -1,55 +1,49 @@
-const AUTH_STORAGE_KEY = 'agentic_harness_updater_demo_session';
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001').replace(/\/$/, '');
+const CACHE_KEY = 'agentic_harness_updater_session';
 
-/**
- * Demo authentication service for local dashboard evaluation.
- * NOTE: This does NOT provide real cryptographic authentication or server-side access control.
- * Replace with Firebase Authentication / backend session verification before production use.
- */
+async function authRequest(path, options = {}) {
+  const response = await fetch(`${API_BASE}/auth${path}`, {
+    credentials: 'include',
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
+  });
+  const data = response.status === 204 ? null : await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error || `Authentication failed (${response.status})`);
+  return data;
+}
+
+function normalize(user) {
+  if (!user) return null;
+  return { ...user, uid: user.id, role: 'Administrator' };
+}
+
 export const authService = {
-  getSession() {
+  async getSession() {
     try {
-      const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : null;
+      const user = normalize(await authRequest('/user'));
+      if (user) localStorage.setItem(CACHE_KEY, JSON.stringify(user));
+      return user;
     } catch {
+      localStorage.removeItem(CACHE_KEY);
       return null;
     }
   },
-
   async signIn(email, password) {
-    const trimmedEmail = String(email || '').trim();
-    const rawPassword = String(password || '');
-
-    if (!EMAIL_REGEX.test(trimmedEmail)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim())) {
       throw new Error('Please enter a valid administrator email address.');
     }
-    if (rawPassword.length < 6) {
-      throw new Error('Password must be at least 6 characters.');
+    if (String(password || '').length < 10) {
+      throw new Error('Password must contain at least 10 characters.');
     }
-
-    await new Promise((resolve) => setTimeout(resolve, 260));
-
-    const session = {
-      uid: 'demo-admin',
-      email: trimmedEmail,
-      role: 'Demo Administrator',
-      signedInAt: Date.now()
-    };
-
-    try {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
-    } catch {
-      // Ignore storage quota errors in restricted contexts
-    }
-
-    return session;
+    const user = normalize(await authRequest('/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: String(email).trim(), password: String(password) })
+    }));
+    localStorage.setItem(CACHE_KEY, JSON.stringify(user));
+    return user;
   },
-
-  signOut() {
-    try {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+  async signOut() {
+    try { await authRequest('/logout', { method: 'POST', body: '{}' }); }
+    finally { localStorage.removeItem(CACHE_KEY); }
   }
 };
