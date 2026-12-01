@@ -303,6 +303,29 @@ class ChatService {
   }
 
   async sendMessage(content, { modelId = null, tools = [], images = [], files = [], onUpdate } = {}) {
+    let lastStreamUpdateAt = 0;
+    let streamUpdateTimer = null;
+    const updateStream = (flush = false) => {
+      if (typeof onUpdate !== 'function') return;
+      if (flush && streamUpdateTimer) {
+        clearTimeout(streamUpdateTimer);
+        streamUpdateTimer = null;
+      }
+      if (streamUpdateTimer) return;
+      const now = Date.now();
+      const wait = 50 - (now - lastStreamUpdateAt);
+      if (flush || wait <= 0) {
+        lastStreamUpdateAt = now;
+        onUpdate(conv);
+        return;
+      }
+      streamUpdateTimer = setTimeout(() => {
+        streamUpdateTimer = null;
+        lastStreamUpdateAt = Date.now();
+        onUpdate(conv);
+      }, wait);
+    };
+
     let conv = this.getActiveConversation();
     if (!conv) {
       conv = this.createNewConversation(content.slice(0, 36) || 'New Chat');
@@ -521,6 +544,33 @@ class ChatService {
                   .join('\n\n');
               };
 
+              const processSseLine = (rawLine) => {
+                const line = rawLine.trim();
+                if (!line.startsWith('data:')) return;
+                const jsonStr = line.slice(5).trim();
+                if (!jsonStr || jsonStr === '[DONE]') return;
+
+                const evt = JSON.parse(jsonStr);
+                if (evt.error) throw new Error(evt.error);
+                if (evt.thinkingDelta) {
+                  turnThinkingText += evt.thinkingDelta;
+                  const cleanThink = stripToolCallBlocks(turnThinkingText);
+                  if (cleanThink) {
+                    ensureThinkingBlock().text = cleanThink;
+                    assistantMessage.thinking = assistantMessage.blocks
+                      .filter((b) => b.type === 'thinking')
+                      .map((b) => b.text)
+                      .join('\n\n');
+                  }
+                  updateStream();
+                }
+                if (evt.delta) {
+                  turnRawText += evt.delta;
+                  syncTurnOutput(turnRawText);
+                  updateStream();
+                }
+              };
+
               while (true) {
                 const { value, done } = await reader.read();
                 if (done) break;
@@ -529,33 +579,10 @@ class ChatService {
                 const lines = buffer.split(/\r?\n/);
                 buffer = lines.pop() || '';
 
-                for (const rawLine of lines) {
-                  const line = rawLine.trim();
-                  if (!line.startsWith('data:')) continue;
-                  const jsonStr = line.slice(5).trim();
-                  if (!jsonStr) continue;
-
-                  const evt = JSON.parse(jsonStr);
-                  if (evt.error) throw new Error(evt.error);
-                  if (evt.thinkingDelta) {
-                    turnThinkingText += evt.thinkingDelta;
-                    const cleanThink = stripToolCallBlocks(turnThinkingText);
-                    if (cleanThink) {
-                      ensureThinkingBlock().text = cleanThink;
-                      assistantMessage.thinking = assistantMessage.blocks
-                        .filter((b) => b.type === 'thinking')
-                        .map((b) => b.text)
-                        .join('\n\n');
-                    }
-                    if (onUpdate) onUpdate(conv);
-                  }
-                  if (evt.delta) {
-                    turnRawText += evt.delta;
-                    syncTurnOutput(turnRawText);
-                    if (onUpdate) onUpdate(conv);
-                  }
-                }
+                for (const rawLine of lines) processSseLine(rawLine);
               }
+              buffer += decoder.decode();
+              if (buffer.trim()) processSseLine(buffer);
             } else {
               const result = await response.json().catch(() => ({}));
               if (!result.success) throw new Error(result.error || 'Model request failed');
@@ -636,6 +663,18 @@ class ChatService {
         let mutatedFiles = false;
 
         const runSingleTool = async (toolCall) => {
+          if (
+            toolCall.tool !== 'chatTool' &&
+            toolCall.tool !== 'questionTool' &&
+            !(tools.includes(toolCall.tool) || (toolCall.tool === 'searchTool' && tools.includes('webSearch')))
+          ) {
+            const stepLabel = `${toolCall.tool}.${toolCall.action}() → disabled`;
+            assistantMessage.blocks.push({ type: 'tool', label: stepLabel, status: 'failed' });
+            assistantMessage.executionSteps.push(stepLabel);
+            if (onUpdate) onUpdate(conv);
+            return `[Tool Result for ${toolCall.tool}.${toolCall.action}]\nError: this tool is disabled. Enable it in the Tools menu before using it.`;
+          }
+
           if (toolCall.tool === 'subAgent') {
             const p = toolCall.params;
             if (toolCall.action === 'list' || toolCall.action === 'status') {
@@ -1108,8 +1147,12 @@ class ChatService {
       }
     }
 
+    if (streamUpdateTimer) {
+      clearTimeout(streamUpdateTimer);
+      streamUpdateTimer = null;
+    }
     this.saveConversations();
-    if (onUpdate) onUpdate(conv);
+    updateStream(true);
     return assistantMessage;
   }
 }

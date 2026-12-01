@@ -107,17 +107,6 @@ export function Sidebar() {
     };
   }, []);
 
-  useEffect(() => {
-    const handleShortcut = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setIsSearchModalOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleShortcut);
-    return () => window.removeEventListener('keydown', handleShortcut);
-  }, []);
-
   const grouped = groupConversationsByDate(conversations);
 
   const handleNewChat = () => {

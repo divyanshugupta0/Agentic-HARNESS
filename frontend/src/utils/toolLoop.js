@@ -124,7 +124,7 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
     return 'You are Agentic Harness, a fast, concise AI assistant.';
   }
 
-  if (!specs.some((s) => s.startsWith('subAgent:'))) {
+  if (relevantIds.includes('subAgent') && !specs.some((s) => s.startsWith('subAgent:'))) {
     specs.push(TOOL_CATALOG.subAgent);
   }
   if (!specs.some((s) => s.startsWith('chatTool:'))) {
@@ -151,7 +151,7 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
     );
   }
 
-  if (relevantIds.includes('subAgent') || specs.some((s) => s.startsWith('subAgent:'))) {
+  if (relevantIds.includes('subAgent')) {
     lines.push(
       'Sub-Agents: You CAN deploy specialist sub-agents for multi-part, research+execution, or parallel tasks using subAgent.spawn(name, role, task, tools?) or subAgent.spawnParallel([...]). Always review subAgent.getReport(id?) before deciding whether to follow up via subAgent.sendMessage(id, instruction) or clean up via subAgent.terminate(id) / terminateAll().'
     );
