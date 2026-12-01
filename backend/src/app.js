@@ -5,9 +5,10 @@ const helmet = require('helmet');
 const { createAuthRouter } = require('./routes/auth');
 const extensionRoutes = require("./routes/extensionRoutes");
 const apiRoutes = require('./routes/apiRoutes');
+const { createUpdaterRouter } = require('./routes/updaterRoutes');
 
-function createApp({ config, passport, sessionStore, users, desktopAuth }) {
-  if (!config || !passport || !sessionStore || !users || !desktopAuth) {
+function createApp({ config, passport, sessionStore, users, desktopAuth, updaterService }) {
+  if (!config || !passport || !sessionStore || !users || !desktopAuth || !updaterService) {
     throw new Error('config, passport, sessionStore, users, and desktopAuth are required');
   }
 
@@ -19,8 +20,7 @@ function createApp({ config, passport, sessionStore, users, desktopAuth }) {
   app.use(helmet());
   app.use(cors({
     origin: (origin, callback) => {
-      const isLoopback = !config.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin || '');
-      if (!origin || origin === 'null' || origin.startsWith('file://') || origin === config.frontendUrl || isLoopback) {
+      if (!origin || origin === 'null' || origin.startsWith('file://') || origin === config.frontendUrl || origin === config.updaterFrontendUrl) {
         return callback(null, true);
       }
       return callback(new Error('Not allowed by CORS'));
@@ -48,6 +48,7 @@ function createApp({ config, passport, sessionStore, users, desktopAuth }) {
   app.use(passport.session());
   app.use('/auth', createAuthRouter(passport, config, users, desktopAuth));
   app.use('/api', apiRoutes);
+  app.use('/api/updater', createUpdaterRouter(updaterService));
   app.use("/api/extensions", extensionRoutes);
 
   app.use((error, _req, res, _next) => {
@@ -55,7 +56,7 @@ function createApp({ config, passport, sessionStore, users, desktopAuth }) {
     const message = !config.isProduction && error instanceof Error && error.message
       ? error.message
       : 'Authentication request failed';
-    res.status(500).json({ error: message });
+    res.status(Number.isInteger(error.status) ? error.status : 500).json({ error: message });
   });
 
   return app;
