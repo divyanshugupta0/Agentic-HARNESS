@@ -29,8 +29,8 @@ version updater frontend/
     │   ├── components.css              # Layout, sidebar, header, cards, forms, modals, toasts
     │   └── responsive.css              # Desktop collapse & mobile drawer breakpoints
     ├── services/
-    │   ├── authService.js              # Demo administrator session management (localStorage)
-    │   └── releaseService.js           # Release feed & registry persistence (localStorage demo)
+    │   ├── firebase.js                 # Firebase Auth email/password + Google sign-in and ID tokens
+    │   └── releaseService.js           # Authenticated requests to the updater backend API
     ├── components/
     │   ├── authGate.js                 # Full-screen login gate markup
     │   ├── header.js                   # Top workspace bar & connection status
@@ -52,7 +52,7 @@ version updater frontend/
 
 ### 2. State Management Approach
 State is centralized in `mountApp()` inside `src/app.js`:
-- `state.user`: Current demo administrator session (`authService.getSession()`).
+- `state.user`: Current Firebase Auth user from the auth-state listener.
 - `state.activeRelease`: Currently active desktop release object.
 - `state.history`: Map of canonicalized version keys (`v1_2_0`) to release metadata objects.
 - `state.sidebarCollapsed`: Boolean persisted in `localStorage` controlling desktop compact icon-rail mode (`72px`) vs expanded mode (`268px`).
@@ -89,12 +89,12 @@ Previously, `#mobileMenuBtn` (hamburger) and `#mobileCloseBtn` (`✕`) were both
 
 ## C. Page-by-Page Blueprint
 
-### 1. Authentication / Login (`authGate.js`, `authService.js`)
-- **Purpose**: Gate access to the orchestrator console with clear demo-mode disclosure.
+### 1. Authentication / Login (`authGate.js`, `firebase.js`)
+- **Purpose**: Gate access to the console using Firebase Authentication and backend UID authorization.
 - **Layout**: Centered elevated white card (`460px` max width) over a soft `#F5F7FC` geometric grid canvas with subtle blue/indigo/teal radial accents.
 - **Inputs**: Administrator Email (`type="email"`), Password (`type="password"` with Show/Hide toggle).
-- **Actions**: `Sign In to Console`, `Use Demo` quick-fill button.
-- **States**: Validation errors (invalid email / `< 6` char password), loading spinner state, persistent `localStorage` session.
+- **Actions**: Firebase email/password sign-in and Google sign-in.
+- **States**: Firebase validation and provider errors, loading state, Firebase-managed persistent session.
 
 ### 2. Overview Dashboard (`overviewPage.js`)
 - **Purpose**: Present active release telemetry, distribution endpoint, and security compliance at a glance.
@@ -103,8 +103,8 @@ Previously, `#mobileMenuBtn` (hamburger) and `#mobileCloseBtn` (`✕`) were both
 
 ### 3. Publish Release (`publishPage.js`)
 - **Purpose**: Validate, preview, and publish a new Windows desktop release payload.
-- **Components**: GitHub Fast-Fill banner (`Auto-Detect`), `Fill Sample Data` button, Semantic Version, Update Policy (`Optional` / `Mandatory`), Direct Download URL, `latest.yml` URL, SHA-512 Checksum (`Compute in Studio →`), Installer Size (bytes + live MB hint), Release Notes (Markdown), Live JSON Payload Preview.
-- **Interactions**: Per-field inline validation, confirmation modal (`confirmAction`) before publishing, updates `localStorage` and switches to Overview.
+- **Components**: GitHub Fast-Fill banner (`Auto-Detect`), Semantic Version, Update Policy (`Optional` / `Mandatory`), Direct Download URL, `latest.yml` URL, SHA-512 Checksum (`Compute in Studio →`), Installer Size (bytes + live MB hint), Release Notes (Markdown), Release Payload Preview.
+- **Interactions**: Per-field inline validation, confirmation modal (`confirmAction`) before publishing, authenticated backend persistence, and switch to Overview.
 
 ### 4. Historical Release Registry (`historyPage.js`)
 - **Purpose**: Inspect, search, filter, export, promote (rollback), or delete historical releases.
@@ -140,10 +140,11 @@ flowchart LR
   B -->|Apply to Publisher Form| C[Publish Release Form]
   B -->|Generate| D[Download latest.yml]
   C -->|Validate & Confirm Modal| E[releaseService.publishRelease]
-  E -->|Persist| F[(localStorage Registry)]
-  F --> G[Overview & KPIs]
-  F --> H[Release Registry & Rollback]
-  F --> I[SemVer Update Simulator]
+  E -->|Bearer Firebase ID token| F[Updater API]
+  F -->|Verify token + admin UID| G[(SQLite Release Registry)]
+  G --> H[Overview & KPIs]
+  G --> I[Release Registry & Rollback]
+  G --> J[SemVer Update Simulator]
 ```
 
 ```mermaid
@@ -163,4 +164,4 @@ flowchart TD
 - **CSS3**: Modular tokens in `main.css` (`#F5F7FC` canvas, `#FFFFFF` cards, `#356AE6` primary blue, `#635BDB` indigo, `#8B5CF6` violet, `#0D9488` teal, `#16A36A` emerald, `#E6A23C` amber, `#DC5252` red), component styles in `components.css`, responsive rules in `responsive.css`.
 - **Vite**: Independent `vite.config.js` on port `5174` with `dist/` output.
 - **Electron Integration**: Root `npm run updater:dev` runs `scripts/updater-dev.js`, starts Vite on `5174`, waits for readiness, and launches `agentic-harness/src/main/main.js` with `VITE_DEV_SERVER_URL` and the `version-updater-icon.png` window icon while preserving `contextIsolation: true` and `nodeIntegration: false`.
-- **Future Backend / Firebase Integration**: Replace `authService.js` with Firebase Auth + admin claim verification, and replace `releaseService.js` `localStorage` calls with Firebase Realtime Database (`/appUpdates/windows/latest` and `/appUpdates/windows/history`) or REST API endpoints.
+- **Authentication and storage**: Firebase Auth issues client ID tokens; the backend validates Google signing keys and accepts only UIDs configured in `UPDATER_ADMIN_UIDS`. Release state is stored by the authenticated updater API in the backend SQLite registry. Configure `VITE_FIREBASE_*` and `VITE_API_BASE_URL` for the static-site build, and set `FIREBASE_PROJECT_ID`, `UPDATER_ADMIN_UIDS`, and `UPDATER_FRONTEND_URL` on the backend.

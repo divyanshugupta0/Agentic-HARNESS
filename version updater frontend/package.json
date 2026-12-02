@@ -1,9 +1,9 @@
 {
-  "name": "agentic-harness-version-updater",
+  "name": "open-anchor-updater-portal",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Agentic-HARNESS Desktop Release & Update Orchestrator Dashboard",
+  "description": "Open Anchor desktop release and update portal",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -11,5 +11,9 @@
   },
   "devDependencies": {
     "vite": "^5.4.11"
+  },
+  "dependencies": {
+    "@firebase/app": "^0.16.7",
+    "@firebase/auth": "^1.13.11"
   }
 }

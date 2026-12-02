@@ -5,12 +5,12 @@ export function renderTabNavMarkup() {
       <div class="sidebar__header" id="sidebarHeader">
         <div class="sidebar__brand">
           <img
-            src="/assets/branding/version-updater-icon.svg"
-            alt="Agentic Harness Version Updater"
+            src="./assets/branding/version-updater-icon.svg"
+            alt="Open Anchor Updater"
             class="sidebar__logo-img"
           />
           <div class="sidebar__brand-meta">
-            <span class="sidebar__brand-text">Agentic Harness</span>
+            <span class="sidebar__brand-text">Open Anchor</span>
             <span class="sidebar__brand-sub">Version Updater</span>
           </div>
         </div>
@@ -118,8 +118,8 @@ export function renderTabNavMarkup() {
         <div class="sidebar__profile">
           <div class="user-avatar" id="userAvatar">A</div>
           <div class="sidebar__profile-info">
-            <span id="headerUserEmail" class="sidebar__username font-mono">admin@agentic-harness.local</span>
-            <span class="sidebar__user-status">Demo Administrator</span>
+            <span id="headerUserEmail" class="sidebar__username font-mono"></span>
+            <span class="sidebar__user-status">Administrator</span>
           </div>
         </div>
         <button id="signOutBtn" type="button" class="btn btn-secondary btn-sm sidebar__signout-btn" title="Sign Out">

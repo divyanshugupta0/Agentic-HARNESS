@@ -34,7 +34,7 @@ export function renderHashStudioPageMarkup() {
             </svg>
           </div>
           <div class="dropzone-text">
-            <h3>Drop AgenticHarness-Setup.exe or Click to Browse</h3>
+            <h3>Drop an Open Anchor installer or click to browse</h3>
             <p>Calculates Base64 SHA-512, Hexadecimal SHA-512, and exact byte length</p>
           </div>
           <input type="file" id="hashFileInput" class="hidden" />
@@ -188,7 +188,11 @@ export function bindHashStudioEvents({ onApplyToForm }) {
 
   $('#downloadLatestYmlBtn')?.addEventListener('click', () => {
     if (!lastComputedHashData) return;
-    const version = $('#version')?.value.trim() || '1.0.0';
+    const version = $('#version')?.value.trim();
+    if (!version) {
+      showToast('Enter a release version before generating latest.yml.', 'error');
+      return;
+    }
     const { fileName, sha512Base64, size } = lastComputedHashData;
 
     const ymlContent =

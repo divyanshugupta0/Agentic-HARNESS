@@ -9,3 +9,4 @@ node_modules/
 
 # Electron Builder downloads and extracts platform-specific packaging tools here.
 /agentic-harness/.build-cache/
+/version updater frontend/.npm-cache/

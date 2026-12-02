@@ -19,11 +19,6 @@ export function renderPublishPageMarkup() {
               Publish Windows Release
             </h2>
           </div>
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <button type="button" id="fillSampleBtn" class="btn btn-secondary btn-sm">
-              Fill Sample Data
-            </button>
-          </div>
         </div>
 
         <div class="quick-fill-banner">
@@ -77,7 +72,7 @@ export function renderPublishPageMarkup() {
               id="downloadUrl"
               type="url"
               class="font-mono"
-              placeholder="https://github.com/divyanshugupta0/Agentic-HARNESS/releases/download/v1.3.0/AgenticHarness-Setup-1.3.0.exe"
+              placeholder="https://github.com/divyanshugupta0/Agentic-HARNESS/releases/download/v1.3.0/OpenAnchor%20Setup%201.3.0.exe"
               required
               aria-required="true"
             />
@@ -131,14 +126,14 @@ export function renderPublishPageMarkup() {
               id="releaseNotes"
               rows="5"
               maxlength="4000"
-              placeholder="- Improved agent orchestration&#10;- Updated Electron preload security&#10;- Fixed workspace persistence"
+              placeholder="Describe the changes included in this release"
             ></textarea>
           </div>
 
           <div class="form-group">
             <label class="form-label">
-              Firebase Realtime Payload Preview
-              <span class="form-hint">JSON written to /appUpdates/windows/latest (demo local storage)</span>
+              Release Payload Preview
+              <span class="form-hint">This release is saved to the authenticated server registry when published.</span>
             </label>
             <pre class="code-block" id="payloadPreview"></pre>
           </div>
@@ -160,11 +155,11 @@ export function renderPublishPageMarkup() {
   `;
 }
 
-export function updatePayloadPreview(publisherUid = 'demo-admin') {
+export function updatePayloadPreview() {
   const previewEl = $('#payloadPreview');
   if (!previewEl) return;
 
-  const version = $('#version')?.value.trim() || '1.0.0';
+  const version = $('#version')?.value.trim() || '';
   const downloadUrl = $('#downloadUrl')?.value.trim() || '';
   const latestYmlUrl = $('#latestYmlUrl')?.value.trim() || '';
   const sha512 = $('#sha512')?.value.trim() || '';
@@ -173,20 +168,18 @@ export function updatePayloadPreview(publisherUid = 'demo-admin') {
   const releaseNotes = $('#releaseNotes')?.value.trim() || '';
 
   const fileName = downloadUrl
-    ? decodeURIComponent(downloadUrl.split('/').pop() || 'AgenticHarness-Setup.exe')
-    : `AgenticHarness-Setup-${canonicalVersion(version) || '1.0.0'}.exe`;
+    ? decodeURIComponent(downloadUrl.split('/').pop() || 'OpenAnchor Setup.exe')
+    : (version ? `OpenAnchor Setup-${canonicalVersion(version)}.exe` : '');
 
   const payload = {
-    version: canonicalVersion(version) || '1.0.0',
+    version: canonicalVersion(version) || '',
     downloadUrl,
     latestYmlUrl,
     fileName,
     sha512,
     size: fileSize ? Number(fileSize) : null,
     mandatory,
-    releaseNotes,
-    publishedAt: Date.now(),
-    publishedBy: publisherUid
+    releaseNotes
   };
 
   previewEl.textContent = JSON.stringify(payload, null, 2);
@@ -211,8 +204,8 @@ function setFieldError(id, message) {
   if (err) err.textContent = message;
 }
 
-export function bindPublishEvents({ onSwitchTab, onPublish, getUser }) {
-  updatePayloadPreview(getUser()?.uid || 'demo-admin');
+export function bindPublishEvents({ onSwitchTab, onPublish }) {
+  updatePayloadPreview();
 
   ['version', 'downloadUrl', 'latestYmlUrl', 'sha512', 'fileSize', 'mandatory', 'releaseNotes'].forEach((id) => {
     const el = $(`#${id}`);
@@ -220,9 +213,9 @@ export function bindPublishEvents({ onSwitchTab, onPublish, getUser }) {
       el.classList.remove('invalid');
       const err = $(`#err-${id}`);
       if (err) err.textContent = '';
-      updatePayloadPreview(getUser()?.uid || 'demo-admin');
+      updatePayloadPreview();
     });
-    el?.addEventListener('change', () => updatePayloadPreview(getUser()?.uid || 'demo-admin'));
+    el?.addEventListener('change', updatePayloadPreview);
   });
 
   $('#jumpToHashStudioLink')?.addEventListener('click', (e) => {
@@ -259,37 +252,24 @@ export function bindPublishEvents({ onSwitchTab, onPublish, getUser }) {
         tag = parts[parts.indexOf('download') + 1] || '';
       }
 
-      const cleanVersion = canonicalVersion(tag) || '1.0.0';
+      const cleanVersion = canonicalVersion(tag);
+      if (!cleanVersion) {
+        showToast('The GitHub release URL must include a valid version tag.', 'error');
+        return;
+      }
       $('#version').value = cleanVersion;
 
       const tagSegment = tag || `v${cleanVersion}`;
       const baseDownload = `https://github.com/${owner}/${repo}/releases/download/${tagSegment}`;
-      $('#downloadUrl').value = `${baseDownload}/AgenticHarness-Setup-${cleanVersion}.exe`;
+      $('#downloadUrl').value = `${baseDownload}/OpenAnchor%20Setup%20${cleanVersion}.exe`;
       $('#latestYmlUrl').value = `${baseDownload}/latest.yml`;
 
       clearValidation();
-      updatePayloadPreview(getUser()?.uid || 'demo-admin');
+      updatePayloadPreview();
       showToast(`Configured endpoints for ${owner}/${repo} v${cleanVersion}`, 'success');
     } catch {
       showToast('Invalid GitHub URL format', 'error');
     }
-  });
-
-  $('#fillSampleBtn')?.addEventListener('click', () => {
-    $('#version').value = '1.3.0';
-    $('#mandatory').value = 'false';
-    $('#downloadUrl').value =
-      'https://github.com/divyanshugupta0/Agentic-HARNESS/releases/download/v1.3.0/AgenticHarness-Setup-1.3.0.exe';
-    $('#latestYmlUrl').value =
-      'https://github.com/divyanshugupta0/Agentic-HARNESS/releases/download/v1.3.0/latest.yml';
-    $('#sha512').value =
-      'y3uXk9P0oK8nQ+1bM7w4Z2dF9eH3rT1sV8aC6pL4mN2bV0xZ8qW6eR4tY2uI0oP8aS6dF4gH2jK0lZ8x==';
-    $('#fileSize').value = '86420480';
-    $('#releaseNotes').value =
-      '### Agentic-HARNESS Desktop v1.3.0\n- Added parallel tool execution pipeline\n- Improved Electron updater SHA-512 verification\n- Reduced memory footprint during long agent sessions';
-    clearValidation();
-    updatePayloadPreview(getUser()?.uid || 'demo-admin');
-    showToast('Sample release metadata populated', 'info');
   });
 
   $('#releaseForm')?.addEventListener('submit', async (e) => {
@@ -353,7 +333,7 @@ export function bindPublishEvents({ onSwitchTab, onPublish, getUser }) {
     const cleanVer = canonicalVersion(versionRaw);
     const confirmed = await confirmAction({
       title: `Publish v${cleanVer}?`,
-      message: `This will set v${cleanVer} (${mandatory ? 'Mandatory' : 'Optional'}) as the active Agentic-HARNESS desktop release in the local registry.`,
+      message: `This will set v${cleanVer} (${mandatory ? 'Mandatory' : 'Optional'}) as the active Open Anchor release.`,
       confirmLabel: 'Publish Release',
       isDanger: mandatory
     });
@@ -367,7 +347,7 @@ export function bindPublishEvents({ onSwitchTab, onPublish, getUser }) {
 
     try {
       const fileName = decodeURIComponent(
-        parsedDownloadUrl.pathname.split('/').pop() || `AgenticHarness-Setup-${cleanVer}.exe`
+        parsedDownloadUrl.pathname.split('/').pop() || `OpenAnchor Setup ${cleanVer}.exe`
       );
       await onPublish({
         version: cleanVer,
@@ -377,12 +357,11 @@ export function bindPublishEvents({ onSwitchTab, onPublish, getUser }) {
         sha512: sha512Raw,
         size: fileSizeRaw ? Number(fileSizeRaw) : null,
         mandatory,
-        releaseNotes,
-        publishedBy: getUser()?.uid || 'demo-admin'
+        releaseNotes
       });
 
       e.target.reset();
-      updatePayloadPreview(getUser()?.uid || 'demo-admin');
+      updatePayloadPreview();
       showToast(`Release v${cleanVer} published successfully`, 'success');
       onSwitchTab('tab-overview');
     } catch (err) {

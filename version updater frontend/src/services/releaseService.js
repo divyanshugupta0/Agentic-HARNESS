@@ -1,22 +1,31 @@
 
+import { authService } from './firebase.js';
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001').replace(/\/$/, '');
 const API = `${API_BASE}/api/updater`;
 const FEED = `${API}/feed/latest.json`;
 
 async function request(path, options = {}) {
+  const idToken = await authService.getIdToken();
   const response = await fetch(`${API}${path}`, {
-    credentials: 'include',
     ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+      ...(options.headers || {})
+    }
   });
   const data = response.status === 204 ? null : await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const error = new Error(data?.error || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
 export const releaseService = {
   getFeedEndpoint() { return FEED; },
-  isDemoMode() { return false; },
   async fetchState() { return request('/state'); },
   async publishRelease(payload) {
     return request('/releases', { method: 'POST', body: JSON.stringify(payload) });

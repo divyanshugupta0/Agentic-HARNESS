@@ -1,5 +1,5 @@
 import { $, $$ } from './utils/dom.js';
-import { authService } from './services/authService.js';
+import { authService } from './services/firebase.js';
 import { releaseService } from './services/releaseService.js';
 import { renderAuthGateMarkup } from './components/authGate.js';
 import { renderHeaderMarkup } from './components/header.js';
@@ -66,7 +66,7 @@ export function mountApp(rootElement) {
   }
 
   const state = {
-    user: authService.getSession(),
+    user: null,
     activeRelease: null,
     history: {},
     sidebarCollapsed: savedCollapsed,
@@ -205,10 +205,24 @@ export function mountApp(rootElement) {
 
   async function syncRegistry() {
     renderHistoryLoading();
-    const { activeRelease, history } = await releaseService.fetchState();
-    state.activeRelease = activeRelease;
-    state.history = history;
-    renderAllData();
+    try {
+      const { activeRelease, history } = await releaseService.fetchState();
+      state.activeRelease = activeRelease;
+      state.history = history;
+      renderAllData();
+    } catch (error) {
+      state.activeRelease = null;
+      state.history = {};
+      renderAllData();
+      showToast(error.message || 'Unable to load the release registry.', 'error');
+      if (error.status === 401 || error.status === 403) {
+        authMsg.textContent = error.status === 403
+          ? 'This Firebase account is not authorized to manage Open Anchor releases.'
+          : 'Your sign-in expired. Please sign in again.';
+        authMsg.style.color = 'var(--status-error)';
+        await authService.signOut();
+      }
+    }
   }
 
   function applyAuthState(user) {
@@ -222,7 +236,7 @@ export function mountApp(rootElement) {
       return;
     }
 
-    const email = user.email || 'admin@agentic-harness.local';
+    const email = user.email || user.displayName || 'Firebase user';
     $('#headerUserEmail').textContent = email;
     $('#userAvatar').textContent = (email[0] || 'A').toUpperCase();
 
@@ -269,18 +283,17 @@ export function mountApp(rootElement) {
   const togglePasswordBtn = $('#toggleGatePassword');
   const authMsg = $('#authGateMessage');
 
+  if (!authService.isConfigured) {
+    authMsg.textContent = 'Firebase is not configured. Add the VITE_FIREBASE_* values to the static-site build environment.';
+    authMsg.style.color = 'var(--status-error)';
+  }
+
   togglePasswordBtn?.addEventListener('click', (e) => {
     e.preventDefault();
     if (!passwordInput) return;
     const isHidden = passwordInput.type === 'password';
     passwordInput.type = isHidden ? 'text' : 'password';
     togglePasswordBtn.textContent = isHidden ? 'Hide' : 'Show';
-  });
-
-  $('#fillDemoLoginBtn')?.addEventListener('click', () => {
-    $('#gateEmail').value = 'admin@agentic-harness.local';
-    $('#gatePassword').value = 'demo-admin-2026';
-    if (authMsg) authMsg.textContent = '';
   });
 
   $('#authLoginForm')?.addEventListener('submit', async (e) => {
@@ -298,7 +311,7 @@ export function mountApp(rootElement) {
     try {
       const session = await authService.signIn(email, password);
       applyAuthState(session);
-      showToast(`Signed in (demo) as ${session.email}`, 'success');
+      showToast(`Signed in as ${session.email || session.displayName}`, 'success');
     } catch (err) {
       if (authMsg) {
         authMsg.textContent = err.message;
@@ -311,10 +324,31 @@ export function mountApp(rootElement) {
     }
   });
 
-  $('#signOutBtn')?.addEventListener('click', () => {
-    authService.signOut();
+  $('#googleLoginBtn')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Connecting to Google…';
+    if (authMsg) authMsg.textContent = '';
+    try {
+      const session = await authService.signInWithGoogle();
+      applyAuthState(session);
+    } catch (err) {
+      if (authMsg) {
+        authMsg.textContent = err.message;
+        authMsg.style.color = 'var(--status-error)';
+      }
+      showToast(err.message, 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
+  });
+
+  $('#signOutBtn')?.addEventListener('click', async () => {
+    await authService.signOut();
     applyAuthState(null);
-    showToast('Signed out of Agentic Harness console', 'info');
+    showToast('Signed out of Open Anchor', 'info');
   });
 
   $('#refreshBtn')?.addEventListener('click', async () => {
@@ -340,7 +374,6 @@ export function mountApp(rootElement) {
 
   bindPublishEvents({
     onSwitchTab: switchTab,
-    getUser: () => state.user,
     onPublish: async (payload) => {
       const res = await releaseService.publishRelease(payload);
       state.activeRelease = res.activeRelease;
@@ -363,7 +396,7 @@ export function mountApp(rootElement) {
     onApplyToForm: (hashData) => {
       $('#sha512').value = hashData.sha512Base64;
       $('#fileSize').value = String(hashData.size);
-      updatePayloadPreview(state.user?.uid || 'demo-admin');
+      updatePayloadPreview();
       switchTab('tab-publish');
       showToast('SHA-512 checksum and byte size applied to publish form', 'success');
     }
@@ -375,4 +408,5 @@ export function mountApp(rootElement) {
 
   syncNavigationControls();
   applyAuthState(state.user);
+  authService.onAuthStateChanged(applyAuthState);
 }

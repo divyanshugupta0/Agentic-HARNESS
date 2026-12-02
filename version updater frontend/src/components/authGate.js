@@ -10,44 +10,27 @@ export function renderAuthGateMarkup() {
       <div class="auth-gate-card">
         <div class="auth-brand-badge">
           <img
-            src="/assets/branding/version-updater-logo.svg"
-            alt="Agentic Harness Version Updater"
+            src="./assets/branding/version-updater-logo.svg"
+            alt="Open Anchor Updater"
             class="auth-brand-logo"
           />
-          <p class="auth-subtitle">Sign in to access the Release &amp; Update Orchestrator</p>
+          <p class="auth-subtitle">Sign in to manage Open Anchor releases</p>
         </div>
 
         <form id="authLoginForm" novalidate>
           <div class="form-group" style="margin-bottom: 14px;">
-            <label class="form-label" for="gateEmail">Administrator Email</label>
-            <input
-              id="gateEmail"
-              type="email"
-              autocomplete="email"
-              required
-              placeholder="admin@agentic-harness.local"
-            />
+            <label class="form-label" for="gateEmail">Email</label>
+            <input id="gateEmail" type="email" autocomplete="email" required placeholder="you@example.com" />
           </div>
 
           <div class="form-group" style="margin-bottom: 16px;">
             <label class="form-label" for="gatePassword">
               Password
               <span class="form-hint">
-                <a
-                  href="#"
-                  id="toggleGatePassword"
-                  style="color: var(--brand-blue); text-decoration: none; font-weight: 600;"
-                >Show</a>
+                <a href="#" id="toggleGatePassword" style="color: var(--brand-blue); text-decoration: none; font-weight: 600;">Show</a>
               </span>
             </label>
-            <input
-              id="gatePassword"
-              type="password"
-              autocomplete="current-password"
-              required
-              minlength="6"
-              placeholder="••••••••••••"
-            />
+            <input id="gatePassword" type="password" autocomplete="current-password" required minlength="6" placeholder="Enter your password" />
           </div>
 
           <div id="authGateMessage" class="auth-message" aria-live="polite"></div>
@@ -58,13 +41,14 @@ export function renderAuthGateMarkup() {
               <polyline points="10 17 15 12 10 7" />
               <line x1="15" y1="12" x2="3" y2="12" />
             </svg>
-            Sign In to Console
+            Sign In
           </button>
-
-          <div class="auth-demo-notice">
-            <span><strong>Demo Mode:</strong> Local browser session only (no real server auth).</span>
-            <button type="button" id="fillDemoLoginBtn" class="btn btn-secondary btn-sm">Use Demo</button>
-          </div>
+          <button type="button" id="googleLoginBtn" class="btn btn-secondary btn-lg" style="width: 100%; margin-top: 10px;">
+            Continue with Google
+          </button>
+          <p class="auth-subtitle" style="margin-top: 16px; text-align: center;">
+            Access is limited to Firebase accounts authorized for this portal.
+          </p>
         </form>
       </div>
     </div>

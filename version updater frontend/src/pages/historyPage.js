@@ -157,7 +157,7 @@ export function updateHistoryView({ history, activeRelease, onPromote, onDelete 
             </div>
             <div class="history-detail-item">
               <span class="detail-label">Installer Binary</span>
-              <span class="detail-value font-mono">${escapeHtml(r.fileName || 'AgenticHarness-Setup.exe')}</span>
+              <span class="detail-value font-mono">${escapeHtml(r.fileName || 'OpenAnchor Setup.exe')}</span>
             </div>
             <div class="history-detail-item">
               <span class="detail-label">Package Size</span>
@@ -232,7 +232,7 @@ export function updateHistoryView({ history, activeRelease, onPromote, onDelete 
 
       const confirmed = await confirmAction({
         title: `Promote v${target.version} to Live?`,
-        message: `This will set version ${target.version} as the active live release in the Agentic-HARNESS update feed.`,
+        message: `This will set version ${target.version} as the active live Open Anchor release.`,
         confirmLabel: 'Promote Release',
         isDanger: false
       });
@@ -272,7 +272,7 @@ export function bindHistoryEvents({ getHistory, onFilterChange, onClearHistory }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `agentic-harness-release-registry-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `open-anchor-release-registry-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Release registry exported as JSON', 'success');

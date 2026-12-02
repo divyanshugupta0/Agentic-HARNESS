@@ -20,7 +20,7 @@ export function renderSimulatorPageMarkup() {
         </div>
 
         <p class="card-desc" style="margin-bottom: 20px;">
-          Test how the <strong>Agentic-HARNESS Desktop</strong> client (Electron runtime) evaluates the remote
+          Test how the <strong>Open Anchor desktop app</strong> (Electron runtime) evaluates the remote
           release feed using semantic version comparison.
         </p>
 
@@ -30,7 +30,7 @@ export function renderSimulatorPageMarkup() {
               Installed Version
               <span class="form-hint">Version running on user's desktop</span>
             </label>
-            <input id="simClientVersion" class="font-mono" value="1.0.0" placeholder="1.0.0" />
+            <input id="simClientVersion" class="font-mono" placeholder="Installed version, e.g. 1.0.0" />
           </div>
 
           <div class="form-group">
@@ -38,7 +38,7 @@ export function renderSimulatorPageMarkup() {
               Remote Release Version
               <span class="form-hint">Synced with active release (editable for testing)</span>
             </label>
-            <input id="simRemoteVersion" class="font-mono" value="1.2.0" placeholder="1.2.0" />
+            <input id="simRemoteVersion" class="font-mono" placeholder="Loaded from the active release" />
           </div>
 
           <div class="form-group" style="flex: 0 0 auto;">
