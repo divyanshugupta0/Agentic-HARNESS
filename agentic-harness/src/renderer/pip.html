@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Agentic Harness — Live PiP</title>
+  <title>OpenAnchor — Live PiP</title>
   <style>
     :root {
       --bg: #090d16;
@@ -282,7 +282,7 @@
     <div class="pip-title">
       <span class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
       <span class="idle-dot" aria-hidden="true"></span>
-      <span id="model-name" class="pip-model">Agentic Harness</span>
+      <span id="model-name" class="pip-model">OpenAnchor</span>
     </div>
     <div class="pip-actions">
       <span id="timer-pill" class="pip-timer">00:00.0s</span>
@@ -374,7 +374,7 @@
         document.body.classList.toggle('is-running', running);
         document.body.className = `${document.body.classList.contains('is-running') ? 'is-running ' : ''}${isCompact ? 'is-compact ' : ''}phase-${phase}`;
 
-        modelEl.textContent = state.model || 'Agentic Harness';
+        modelEl.textContent = state.model || 'OpenAnchor';
         statusEl.textContent = state.statusText || (running ? 'Running...' : 'Completed');
 
         lastTokens = Number(state.tokens || 0);

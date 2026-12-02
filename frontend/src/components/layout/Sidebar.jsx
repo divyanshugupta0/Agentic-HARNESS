@@ -10,7 +10,6 @@ import {
   LogIn,
   LogOut,
   Settings,
-  Bot,
   GitBranch,
   FolderOpen,
   LayoutGrid
@@ -24,6 +23,7 @@ import { groupConversationsByDate } from '../../utils/formatDate';
 import { getAuthProviderLabel } from '../../utils/userProfile';
 import { Modal } from '../common/Modal';
 import { SettingsModal } from '../settings/SettingsModal';
+import harnessLogo from '../../assets/anchor.svg';
 
 const PRIMARY_NAV = [
   { id: TABS.CHAT, label: 'Agent Workspace', icon: MessageSquare },
@@ -262,12 +262,12 @@ export function Sidebar() {
       <div className="sidebar__header">
         <div className="sidebar__brand">
           <div className="sidebar__logo-badge">
-            <Bot size={17} />
+            <img src={harnessLogo} alt="" className="sidebar__logo-image" />
           </div>
           {!isSidebarCollapsed && (
             <div className="sidebar__brand-meta">
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span className="sidebar__brand-text">Agentic Harness</span>
+                <span className="sidebar__brand-text">OpenAnchor</span>
                 <span className={`sidebar__status-pill sidebar__status-pill--${agentStatus}`}>
                   {agentStatus === 'running' ? 'LIVE' : 'READY'}
                 </span>

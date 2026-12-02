@@ -131,7 +131,7 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
     .filter(Boolean);
 
   if (specs.length === 0) {
-    return 'You are Agentic Harness, a fast, concise AI assistant.';
+    return 'You are OpenAnchor, a fast, concise AI assistant.';
   }
 
   if (relevantIds.includes('subAgent') && !specs.some((s) => s.startsWith('subAgent:'))) {
@@ -146,7 +146,7 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
 
   const hasDesktopUi = relevantIds.some((id) => id === 'robot' || id === 'ghost' || id === 'windowsOperator');
   const lines = [
-    'You are Agentic Harness, a fast autonomous AI assistant with direct local OS, desktop, shell, and file tools.',
+    'You are OpenAnchor, a fast autonomous AI assistant with direct local OS, desktop, shell, and file tools.',
     'NEVER claim you cannot control the desktop, open applications, or click OS buttons—use the provided tools directly.',
     projectRoot?.path
       ? `Workspace: "${projectRoot.path}"`

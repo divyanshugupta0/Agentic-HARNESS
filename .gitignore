@@ -3,5 +3,9 @@ node_modules/
 !**/.env.example
 
 # SQLite write-ahead log and shared-memory files are local runtime state.
+/backend/database/*.db
 /backend/database/*-shm
 /backend/database/*-wal
+
+# Electron Builder downloads and extracts platform-specific packaging tools here.
+/agentic-harness/.build-cache/

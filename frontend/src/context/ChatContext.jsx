@@ -126,7 +126,7 @@ export function ChatProvider({ children }) {
 
     api.send('pip:update', {
       running,
-      model: selectedModel || 'Agentic Harness',
+      model: selectedModel || 'OpenAnchor',
       phase,
       statusText,
       previewText,

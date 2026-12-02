@@ -205,7 +205,7 @@ export function DashboardView() {
             <h1 className="platform-title">
               {isAuthenticated && user?.name
                 ? `Welcome back, ${user.name}`
-                : 'Agentic Harness Control Center'}
+                : 'OpenAnchor Control Center'}
             </h1>
             <p className="platform-subtitle">
               Orchestrate autonomous missions with <strong>{activeModelObj.name}</strong> across{' '}

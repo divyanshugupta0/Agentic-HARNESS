@@ -347,7 +347,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
           ref={inputRef}
           id="chat-prompt-input"
           className="prompt-composer__textarea"
-          placeholder="Ask Agentic Harness to analyze files, run tasks, or orchestrate workflows... (Shift+Enter for new line)"
+          placeholder="Ask OpenAnchor to analyze files, run tasks, or orchestrate workflows... (Shift+Enter for new line)"
           rows={2}
           value={value}
           onChange={(e) => onChange(e.target.value)}

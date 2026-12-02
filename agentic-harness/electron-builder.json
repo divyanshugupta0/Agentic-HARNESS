@@ -1,15 +1,30 @@
 {
   "appId": "com.agentic.harness",
-  "productName": "AgenticHarness",
+  "productName": "OpenAnchor",
+  "artifactName": "OpenAnchor Setup ${version}.${ext}",
+  "npmRebuild": false,
+  "electronDist": "node_modules/electron/dist",
   "directories": {
     "output": "dist"
   },
   "files": [
     "src/**/*",
-    "public/**/*",
-    "../frontend/dist/**/*"
+    "Guardrails/**/*",
+    "SandBox/**/*",
+    "customTools/**/*",
+    "public/**/*"
   ],
-  "win": { "target": "nsis" },
+  "extraResources": [
+    { "from": "build/icon.ico", "to": "anchor.ico" },
+    { "from": "../frontend/dist", "to": "frontend/dist" }
+  ],
+  "win": { "target": "nsis", "icon": "build/icon.ico" },
+  "nsis": {
+    "include": "build/installer.nsh",
+    "installerIcon": "build/icon.ico",
+    "uninstallerIcon": "build/icon.ico",
+    "installerHeaderIcon": "build/icon.ico"
+  },
   "mac": { "target": "dmg" },
   "linux": { "target": "AppImage" }
 }

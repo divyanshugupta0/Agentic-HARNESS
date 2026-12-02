@@ -36,7 +36,19 @@ function createSocialLoginHandler({
     }
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(error.error || 'The sign-in service is unavailable. Check the backend configuration and try again.');
+      if (typeof error.error === 'string' && error.error.trim()) {
+        throw new Error(error.error);
+      }
+      if (response.status === 404) {
+        throw new Error(
+          `The sign-in server at ${baseUrl.origin} does not provide OpenAnchor desktop sign-in. ` +
+          'Set AUTH_API_URL to the OpenAnchor authentication backend and restart the app.'
+        );
+      }
+      throw new Error(
+        `The sign-in server at ${baseUrl.origin} returned HTTP ${response.status}. ` +
+        'Check the OpenAnchor backend configuration and try again.'
+      );
     }
 
     const { ticket, authUrl } = await response.json();

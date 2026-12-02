@@ -24,7 +24,7 @@ const STARTER_SUGGESTIONS = [
     category: 'Codebase Audit',
     title: 'Analyze a collection of files',
     desc: 'Inspect codebase structure, detect anomalies, and verify file permissions.',
-    prompt: 'Analyze repository architecture and suggest optimization paths for Agentic Harness.'
+    prompt: 'Analyze repository architecture and suggest optimization paths for OpenAnchor.'
   },
   {
     icon: Cpu,

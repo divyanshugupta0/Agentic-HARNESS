@@ -158,7 +158,7 @@ function createAuthRouter(passport, config, users, desktopAuth) {
             delete req.session.desktopAuthTicket;
             return req.session.save((saveError) => {
               if (saveError) return next(saveError);
-              return res.status(401).type('text').send('Sign-in was canceled. You can close this tab and return to Agentic Harness.');
+              return res.status(401).type('text').send('Sign-in was canceled. You can close this tab and return to OpenAnchor.');
             });
           }
           return res.redirect(failureUrl);
@@ -179,7 +179,7 @@ function createAuthRouter(passport, config, users, desktopAuth) {
               return req.session.save((saveError) => {
                 if (saveError) return next(saveError);
                 if (desktopTicket) {
-                  return res.status(200).type('text').send('Sign-in complete. You can close this tab and return to Agentic Harness.');
+                  return res.status(200).type('text').send('Sign-in complete. You can close this tab and return to OpenAnchor.');
                 }
                 return res.redirect(successUrl);
               });

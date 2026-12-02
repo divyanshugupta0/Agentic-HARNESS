@@ -16,7 +16,7 @@ export function AuthLayout() {
     <Modal
       isOpen={isAuthModalOpen}
       onClose={closeAuthModal}
-      title={authModalMode === 'signin' ? 'Sign In to Agentic Harness' : 'Create Agentic Harness Profile'}
+      title={authModalMode === 'signin' ? 'Sign In to OpenAnchor' : 'Create OpenAnchor Profile'}
       id="auth-modal"
     >
       {authModalMode === 'signin' ? (

@@ -12,11 +12,10 @@ function createWindow() {
   Menu.setApplicationMenu(null);
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
-  const updaterIconPath = path.resolve(
-    __dirname,
-    '../../../version updater frontend/public/assets/branding/version-updater-icon.png'
-  );
-  const windowIcon = devServerUrl && fs.existsSync(updaterIconPath) ? updaterIconPath : undefined;
+  const appIconPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'anchor.ico')
+    : path.resolve(__dirname, '../../build/icon.ico');
+  const windowIcon = fs.existsSync(appIconPath) ? appIconPath : undefined;
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -24,7 +23,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 650,
     backgroundColor: devServerUrl ? '#F5F7FC' : '#0a0d14',
-    title: devServerUrl ? 'Agentic Harness · Version Updater' : 'Agentic Harness',
+    title: devServerUrl ? 'OpenAnchor · Version Updater' : 'OpenAnchor',
     titleBarStyle: 'hidden',
     titleBarOverlay: {
       color: devServerUrl ? '#F5F7FC' : '#0a0d14',
@@ -61,9 +60,9 @@ function createWindow() {
     callback(ALLOWED_PERMISSIONS.has(permission));
   });
 
-  // Resolve frontend build path: check dev server, workspace frontend/dist, packaged dist, or fallback
+  // Resolve frontend build path: development workspace, packaged resources, or fallback.
   const workspaceDist = path.resolve(__dirname, '../../../frontend/dist/index.html');
-  const packagedDist = path.resolve(__dirname, '../../frontend/dist/index.html');
+  const packagedDist = path.join(process.resourcesPath, 'frontend', 'dist', 'index.html');
   const fallbackRenderer = path.resolve(__dirname, '../renderer/index.html');
 
   if (devServerUrl) {

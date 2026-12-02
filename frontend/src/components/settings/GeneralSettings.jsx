@@ -3,7 +3,7 @@ import { Sliders, Check } from 'lucide-react';
 import { Button } from '../common/Button';
 
 export function GeneralSettings() {
-  const [workspaceName, setWorkspaceName] = useState('Agentic Harness Workspace');
+  const [workspaceName, setWorkspaceName] = useState('OpenAnchor Workspace');
   const [autoScroll, setAutoScroll] = useState(true);
   const [soundEffects, setSoundEffects] = useState(false);
   const [saved, setSaved] = useState(false);

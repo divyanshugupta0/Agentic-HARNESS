@@ -6,7 +6,7 @@ export function PrivacySettings() {
     <div className="appearance-settings">
       <h2 className="appearance-settings__title">Privacy, Security & Sandboxing</h2>
       <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '16px' }}>
-        Agentic Harness is built with a local-first security architecture ensuring complete code isolation.
+        OpenAnchor is built with a local-first security architecture ensuring complete code isolation.
       </p>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

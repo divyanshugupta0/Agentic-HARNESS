@@ -14,7 +14,7 @@ const INITIAL_WORKSPACE_FILES = [
     name: 'README.md',
     path: '/README.md',
     type: 'markdown',
-    content: `# Agentic Harness Workspace\n\nWelcome to your local AI agent workspace.\nFiles generated and modified by your autonomous agents will appear here.\n\n### Features:\n- Multi-tab syntax editor\n- Direct local file save\n- Workspace hierarchy navigation`,
+    content: `# OpenAnchor Workspace\n\nWelcome to your local AI agent workspace.\nFiles generated and modified by your autonomous agents will appear here.\n\n### Features:\n- Multi-tab syntax editor\n- Direct local file save\n- Workspace hierarchy navigation`,
     updatedAt: new Date().toISOString(),
     isDirty: false
   },
@@ -23,7 +23,7 @@ const INITIAL_WORKSPACE_FILES = [
     name: 'agent-config.json',
     path: '/config/agent-config.json',
     type: 'json',
-    content: `{\n  "appName": "Agentic Harness",\n  "version": "1.0.0",\n  "defaultModel": "claude-3-7-sonnet",\n  "tools": [\n    "fsTool",\n    "shellTool",\n    "httpTool"\n  ],\n  "permissions": {\n    "allowShellCommands": true,\n    "allowFileSystemWrite": true\n  }\n}`,
+    content: `{\n  "appName": "OpenAnchor",\n  "version": "1.0.0",\n  "defaultModel": "claude-3-7-sonnet",\n  "tools": [\n    "fsTool",\n    "shellTool",\n    "httpTool"\n  ],\n  "permissions": {\n    "allowShellCommands": true,\n    "allowFileSystemWrite": true\n  }\n}`,
     updatedAt: new Date(Date.now() - 7200000).toISOString(),
     isDirty: false
   },

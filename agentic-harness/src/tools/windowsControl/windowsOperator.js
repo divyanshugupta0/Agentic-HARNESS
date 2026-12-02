@@ -340,7 +340,7 @@ const save = async () => pressHotkey('ctrl', 's');
 const closeActiveWindow = async () => {
   const active = await getActiveWindow();
   const lower = (active?.title || '').toLowerCase();
-  if (lower.includes('agentic harness') || lower.includes('agentic-harness')) {
+  if (lower.includes('openanchor') || lower.includes('agentic harness') || lower.includes('agentic-harness')) {
     throw new Error('Security Violation: Agent is strictly prohibited from closing its own application window via Alt+F4.');
   }
   return pressHotkey('alt', 'f4');
@@ -405,7 +405,7 @@ async function openWithDefault(target) {
  */
 async function closeWindow(windowTitleQuery) {
   const queryLower = String(windowTitleQuery || '').toLowerCase();
-  if (queryLower.includes('agentic harness') || queryLower.includes('agentic-harness') || queryLower === 'electron') {
+  if (queryLower.includes('openanchor') || queryLower.includes('agentic harness') || queryLower.includes('agentic-harness') || queryLower === 'electron') {
     throw new Error(`Security Violation: Agent is strictly prohibited from closing its own application window ("${windowTitleQuery}").`);
   }
 

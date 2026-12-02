@@ -1,7 +1,7 @@
 {
-  "name": "agentic-harness-desktop",
+  "name": "OpenAnchor",
   "version": "1.0.0",
-  "description": "Node.js Electron-Based Agentic Harness Desktop Client & Engine",
+  "description": "OpenAnchor Desktop Client & Engine",
   "main": "src/main/main.js",
   "scripts": {
     "start": "node scripts/dev.js",

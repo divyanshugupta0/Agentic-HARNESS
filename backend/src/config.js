@@ -57,6 +57,16 @@ function loadConfig(env = process.env) {
     throw new Error('FRONTEND_URL must be an origin without a path, query, or fragment');
   }
 
+  const updaterFrontendUrl = env.UPDATER_FRONTEND_URL?.trim()
+    ? absoluteUrl(env.UPDATER_FRONTEND_URL.trim(), 'UPDATER_FRONTEND_URL')
+    : undefined;
+  if (updaterFrontendUrl) {
+    const updaterFrontend = new URL(updaterFrontendUrl);
+    if (updaterFrontend.pathname !== '/' || updaterFrontend.search || updaterFrontend.hash) {
+      throw new Error('UPDATER_FRONTEND_URL must be an origin without a path, query, or fragment');
+    }
+  }
+
   const port = Number(env.PORT || 3001);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('PORT must be an integer between 1 and 65535');
@@ -81,6 +91,7 @@ function loadConfig(env = process.env) {
     authPublicUrl,
     isProduction: env.NODE_ENV === 'production',
     frontendUrl,
+    updaterFrontendUrl,
     sessionSecret,
     sameSite,
     trustProxy: env.TRUST_PROXY === 'true',

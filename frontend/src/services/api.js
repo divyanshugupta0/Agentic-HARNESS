@@ -173,7 +173,7 @@ class ApiService {
         info: {
           width: 1920,
           height: 1080,
-          activeWindow: 'Agentic Harness Desktop',
+          activeWindow: 'OpenAnchor Desktop',
           savedPath: 'mock_screen.png'
         }
       };
@@ -182,7 +182,7 @@ class ApiService {
       return {
         success: true,
         list: [
-          { title: 'Agentic Harness Desktop', processName: 'agentic-harness', handle: 1001 },
+          { title: 'OpenAnchor Desktop', processName: 'agentic-harness', handle: 1001 },
           { title: 'Google Chrome', processName: 'chrome', handle: 1002 },
           { title: 'Visual Studio Code', processName: 'Code', handle: 1003 },
           { title: 'Windows Terminal', processName: 'wt', handle: 1004 }

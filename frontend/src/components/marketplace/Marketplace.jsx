@@ -50,7 +50,7 @@ export function Marketplace() {
             </span>
             <h1 className="platform-title">Agent & Tool Marketplace</h1>
             <p className="platform-subtitle">
-              Extend Agentic Harness with specialized tools, autonomous research modules, and sandboxed integrations.{' '}
+              Extend OpenAnchor with specialized tools, autonomous research modules, and sandboxed integrations.{' '}
               <strong>{installedCount}</strong> installed · <strong>{enabledCount}</strong> active.
             </p>
           </div>

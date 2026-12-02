@@ -523,7 +523,7 @@ async function clickElement(windowQuery, elementQuery) {
   // Self-termination protection: Prohibit closing the harness application window
   const winLower = String(windowQuery || '').toLowerCase();
   const elLower = String(elementQuery || '').toLowerCase();
-  if ((winLower.includes('agentic harness') || winLower.includes('agentic-harness') || winLower === 'electron') &&
+  if ((winLower.includes('openanchor') || winLower.includes('agentic harness') || winLower.includes('agentic-harness') || winLower === 'electron') &&
       (elLower === 'close' || elLower.includes('system.menu.close'))) {
     throw new Error(`Security Violation: Agent is strictly prohibited from closing its own application window.`);
   }

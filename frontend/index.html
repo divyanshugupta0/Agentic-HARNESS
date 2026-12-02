@@ -21,17 +21,140 @@
         );
       }
     </script>
-    <title>Agentic Harness — Autonomous Local AI Agent Platform</title>
+    <title>OpenAnchor — Autonomous Local AI Agent Platform</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+    <link rel="icon" type="image/svg+xml" href="./anchor.svg" />
+    <style>
+      #openanchor-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse at 50% 43%, rgba(20, 69, 143, .2), transparent 38%),
+          radial-gradient(ellipse at 50% 100%, rgba(6, 17, 39, .72), transparent 60%),
+          #080b12;
+        opacity: 1;
+        transition: opacity 460ms cubic-bezier(.22, 1, .36, 1), visibility 0s linear 460ms;
+      }
+      #openanchor-splash::before {
+        content: "";
+        position: absolute;
+        width: min(560px, 78vw);
+        aspect-ratio: 1;
+        border: 1px solid rgba(89, 144, 255, .07);
+        border-radius: 50%;
+        box-shadow: 0 0 100px rgba(26, 105, 230, .06), inset 0 0 90px rgba(26, 105, 230, .035);
+        pointer-events: none;
+      }
+      #openanchor-splash.is-exiting {
+        opacity: 0;
+        visibility: hidden;
+      }
+      .openanchor-splash__content {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 22px;
+        transform: translateY(-10px);
+      }
+      .openanchor-splash__icon {
+        width: 76px;
+        height: 76px;
+        object-fit: contain;
+        filter: drop-shadow(0 10px 32px rgba(0, 114, 255, .32));
+        opacity: 0;
+        transform: translateY(8px) scale(.92);
+        animation: openanchor-icon-in 680ms cubic-bezier(.16, 1, .3, 1) 100ms forwards;
+      }
+      .openanchor-splash__wordmark {
+        display: flex;
+        align-items: center;
+        min-height: 52px;
+        color: #f3f7ff;
+        font: 600 clamp(32px, 4vw, 42px)/1.15 Inter, "Segoe UI", sans-serif;
+        letter-spacing: -.055em;
+        text-shadow: 0 0 34px rgba(81, 147, 255, .2);
+      }
+      #openanchor-splash-name {
+        background: linear-gradient(100deg, #fff 5%, #d9e8ff 52%, #85b5ff 100%);
+        background-clip: text;
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .openanchor-splash__cursor {
+        width: 2px;
+        height: .94em;
+        margin-left: 5px;
+        border-radius: 2px;
+        background: #34baff;
+        box-shadow: 0 0 12px rgba(52, 186, 255, .8);
+        animation: openanchor-caret 760ms step-end infinite;
+      }
+      .openanchor-splash__caption {
+        margin-top: -10px;
+        color: #77859d;
+        font: 600 10px/1.4 Inter, "Segoe UI", sans-serif;
+        letter-spacing: .25em;
+        text-transform: uppercase;
+        opacity: 0;
+        animation: openanchor-caption-in 500ms ease 900ms forwards;
+      }
+      @keyframes openanchor-icon-in {
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes openanchor-caption-in {
+        to { opacity: 1; }
+      }
+      @keyframes openanchor-caret {
+        50% { opacity: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .openanchor-splash__icon,
+        .openanchor-splash__caption {
+          opacity: 1;
+          transform: none;
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="openanchor-splash" aria-hidden="true">
+      <div class="openanchor-splash__content">
+        <img class="openanchor-splash__icon" src="./anchor.svg" alt="" />
+        <div class="openanchor-splash__wordmark">
+          <span id="openanchor-splash-name"></span><span class="openanchor-splash__cursor"></span>
+        </div>
+        <div class="openanchor-splash__caption">Autonomous workspace</div>
+      </div>
+    </div>
     <div id="app-root"></div>
+    <script>
+      (() => {
+        const splash = document.getElementById('openanchor-splash');
+        const name = document.getElementById('openanchor-splash-name');
+        if (!splash || !name) return;
+
+        const brand = 'OpenAnchor';
+        let position = 0;
+        const finish = () => window.setTimeout(() => splash.classList.add('is-exiting'), 620);
+        const typeNext = () => {
+          name.textContent = brand.slice(0, ++position);
+          if (position < brand.length) window.setTimeout(typeNext, 88);
+          else finish();
+        };
+        window.requestAnimationFrame(() => window.setTimeout(typeNext, 420));
+      })();
+    </script>
     <script type="module" src="./src/main.jsx"></script>
   </body>
 </html>
