@@ -16,12 +16,14 @@ import {
   ShieldCheck,
   Sparkles,
   Terminal,
+  Undo2,
   User
 } from 'lucide-react';
 import { StatusBadge } from '../common/StatusBadge';
 import { MarkdownContent } from './MarkdownContent';
 import { QuestionPromptCard } from './QuestionPromptCard';
 import { useWorkspace } from '../../hooks/useWorkspace';
+import { useChat } from '../../hooks/useChat';
 
 function stripLeadingEmoji(text = '') {
   return String(text)
@@ -65,10 +67,13 @@ function ThinkingBadge({ text, isStreaming }) {
 export function ChatMessage({ message }) {
   const isUser = message.role === 'user';
   const { openProjectFolder } = useWorkspace();
+  const { canUndoFileChange, undoFileChange } = useChat();
   const [isThinkingOpen, setIsThinkingOpen] = useState(false);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [isOpeningProject, setIsOpeningProject] = useState(false);
+  const [undoingId, setUndoingId] = useState(null);
+  const [undoErrors, setUndoErrors] = useState({});
   const hasBlocks = Array.isArray(message.blocks) && message.blocks.length > 0;
   const hasSteps = Array.isArray(message.executionSteps) && message.executionSteps.length > 0;
   const cleanedThinking = (message.thinking || '')
@@ -123,6 +128,21 @@ export function ChatMessage({ message }) {
     }
   };
 
+  const handleUndoFileChange = async (undoId) => {
+    setUndoingId(undoId);
+    setUndoErrors((current) => ({ ...current, [undoId]: '' }));
+    try {
+      const result = await undoFileChange(undoId);
+      if (!result?.success) {
+        setUndoErrors((current) => ({ ...current, [undoId]: result?.error || 'Undo failed.' }));
+      }
+    } catch (error) {
+      setUndoErrors((current) => ({ ...current, [undoId]: error.message || 'Undo failed.' }));
+    } finally {
+      setUndoingId(null);
+    }
+  };
+
   if (isUser) {
     const attachments = Array.isArray(message.attachments) ? message.attachments : [];
     return (
@@ -147,7 +167,11 @@ export function ChatMessage({ message }) {
               )}
             </div>
           )}
-          {message.content && <div className="chat-message__bubble">{message.content}</div>}
+          {message.content && (
+            <div className="chat-message__bubble">
+              <MarkdownContent content={message.content} />
+            </div>
+          )}
           <div className="chat-message__meta">
             <span>{message.timestamp}</span>
             {message.content && (
@@ -185,10 +209,32 @@ export function ChatMessage({ message }) {
                 );
               }
               if (block.type === 'tool') {
+                const undoAvailable = block.undoId && canUndoFileChange(block.undoId);
                 return (
-                  <div key={`b-${idx}`} className="chat-message__tool-chip">
-                    <Terminal size={12} />
-                    <span>{block.label}</span>
+                  <div key={`b-${idx}`} className="chat-message__tool-row">
+                    <div className="chat-message__tool-chip">
+                      <Terminal size={12} />
+                      <span>{block.label}</span>
+                      {undoAvailable && (
+                        <button
+                          type="button"
+                          className="chat-message__undo-btn"
+                          onClick={() => handleUndoFileChange(block.undoId)}
+                          disabled={undoingId === block.undoId}
+                          title={`Undo changes to ${block.undoPath}`}
+                        >
+                          <Undo2 size={12} />
+                          <span>{undoingId === block.undoId ? 'Undoing…' : 'Undo'}</span>
+                        </button>
+                      )}
+                      {block.undoState === 'undone' && <span className="chat-message__undone-label">Undone</span>}
+                      {(block.undoUnavailableReason || (block.undoState === 'available' && !undoAvailable)) && (
+                        <span className="chat-message__undo-unavailable">Undo unavailable</span>
+                      )}
+                    </div>
+                    {block.undoId && undoErrors[block.undoId] && (
+                      <span className="chat-message__undo-error" role="status">{undoErrors[block.undoId]}</span>
+                    )}
                   </div>
                 );
               }

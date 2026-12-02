@@ -15,6 +15,9 @@ const CHAT_STORAGE_KEY = 'agentic_harness_conversations';
 const ACTIVE_CONV_KEY = 'agentic_harness_active_conv';
 const SANDBOX_STORAGE_KEY = 'agentic_harness_sandbox_enabled';
 const GUARDRAILS_STORAGE_KEY = 'agentic_harness_guardrails_enabled';
+const MAX_UNDO_FILE_CHARS = 4 * 1024 * 1024;
+const MAX_UNDO_MEMORY_CHARS = 16 * 1024 * 1024;
+const MAX_UNDO_ACTIONS = 40;
 
 const TRANSIENT_ERROR_PATTERN = /high demand|spikes in demand|try again later|overloaded|rate limit|too many requests|temporarily unavailable|resource exhausted|service unavailable|capacity|provider returned error|upstream error|bad gateway|gateway timeout/i;
 const CONTEXT_LENGTH_ERROR_PATTERN = /context.?length|maximum context|too many tokens|token limit|prompt is too long|reduce the length|exceeds.*maximum|payload too large|request too large|context window/i;
@@ -111,6 +114,7 @@ class ChatService {
     this.activeConversationId = this.loadActiveConversationId();
     this.activeAbortController = null;
     this.pendingQuestions = new Map();
+    this.fileUndoActions = new Map();
     this.activeTarget = providerService.getActiveTarget();
     providerService.subscribe(() => {
       this.activeTarget = providerService.getActiveTarget();
@@ -148,6 +152,111 @@ class ChatService {
     this.pendingQuestions.delete(questionId);
     entry.resolve(payload);
     return true;
+  }
+
+  async getFileUndoSnapshot(filePath) {
+    if (!api.isElectron || !filePath) return null;
+    const sec = this.getSecuritySettings();
+    const options = {
+      sandboxed: sec.sandboxEnabled,
+      guardrails: sec.guardrailsEnabled,
+      redactOutput: false
+    };
+    try {
+      const existsResult = await api.send('tool:execute', {
+        tool: 'fsTool', action: 'fileExists', params: [filePath], options
+      });
+      if (!existsResult?.success || typeof existsResult.result !== 'boolean') return null;
+      if (!existsResult.result) return { exists: false, path: filePath };
+
+      const statsResult = await api.send('tool:execute', {
+        tool: 'fsTool', action: 'getFileStats', params: [filePath], options
+      });
+      const stats = statsResult?.result;
+      if (!statsResult?.success || !Number.isFinite(stats?.size) || stats.size > MAX_UNDO_FILE_CHARS * 0.75) return null;
+      const readResult = await api.send('tool:execute', {
+        tool: 'fsTool', action: 'readFile', params: [filePath, 'base64'], options
+      });
+      const content = readResult?.result;
+      if (!readResult?.success || typeof content !== 'string' || content.length > MAX_UNDO_FILE_CHARS) return null;
+      return {
+        exists: true,
+        content,
+        encoding: 'base64',
+        path: typeof stats?.path === 'string' ? stats.path : filePath
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  canUndoFileChange(undoId) {
+    return this.fileUndoActions.get(undoId)?.state === 'available';
+  }
+
+  rememberFileUndo(undoId, entry, block) {
+    const size = (entry.before.content?.length || 0) + (entry.after.content?.length || 0);
+    if (size > MAX_UNDO_MEMORY_CHARS) return false;
+    let memorySize = [...this.fileUndoActions.values()]
+      .reduce((total, item) => total + item.size, 0);
+    while (
+      this.fileUndoActions.size >= MAX_UNDO_ACTIONS ||
+      memorySize + size > MAX_UNDO_MEMORY_CHARS
+    ) {
+      const oldestId = this.fileUndoActions.keys().next().value;
+      if (!oldestId) break;
+      const oldest = this.fileUndoActions.get(oldestId);
+      memorySize -= oldest?.size || 0;
+      this.fileUndoActions.delete(oldestId);
+    }
+    this.fileUndoActions.set(undoId, { ...entry, size, state: 'available' });
+    block.undoId = undoId;
+    block.undoState = 'available';
+    block.undoPath = entry.filePath;
+    return true;
+  }
+
+  async undoFileChange(undoId) {
+    const entry = this.fileUndoActions.get(undoId);
+    if (!entry || entry.state !== 'available') {
+      return { success: false, error: 'Undo is no longer available for this change.' };
+    }
+
+    const current = await this.getFileUndoSnapshot(entry.filePath);
+    const matchesExpected = current && current.exists === entry.after.exists &&
+      (!current.exists || current.content === entry.after.content);
+    if (!matchesExpected) {
+      return {
+        success: false,
+        error: 'This file changed again after the AI edit. Undo was stopped to protect the newer contents.'
+      };
+    }
+
+    const sec = this.getSecuritySettings();
+    const result = await api.send('tool:execute', {
+      tool: 'fsTool',
+      action: entry.before.exists ? 'writeFile' : 'deleteFile',
+      params: entry.before.exists
+        ? [entry.filePath, entry.before.content, entry.before.encoding || 'utf-8']
+        : [entry.filePath],
+      options: { sandboxed: sec.sandboxEnabled, guardrails: sec.guardrailsEnabled }
+    }).catch((error) => ({ success: false, error: error.message }));
+
+    if (!result?.success || result.result?.success === false) {
+      return { success: false, error: result?.error || 'The file could not be restored.' };
+    }
+
+    entry.state = 'undone';
+    for (const conv of this.conversations) {
+      for (const message of conv.messages || []) {
+        for (const block of message.blocks || []) {
+          if (block.undoId === undoId) block.undoState = 'undone';
+        }
+      }
+    }
+    this.saveConversations();
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('workspace:refresh-project'));
+    return { success: true };
   }
 
   getSecuritySettings() {
@@ -658,7 +767,10 @@ class ChatService {
         }
 
         const UI_SEQUENTIAL_TOOLS = new Set(['robot', 'windowsOperator', 'ghost', 'playwright', 'browserUse', 'stagehand']);
-        const hasSequentialUi = toolCalls.some((c) => UI_SEQUENTIAL_TOOLS.has(c.tool));
+        const hasSequentialUi = toolCalls.some((c) =>
+          UI_SEQUENTIAL_TOOLS.has(c.tool) ||
+          (c.tool === 'fsTool' && ['writeFile', 'appendFile', 'deleteFile'].includes(c.action))
+        );
         const toolResultSummaries = [];
         let mutatedFiles = false;
 
@@ -985,6 +1097,17 @@ class ChatService {
 
           const startedAt = Date.now();
           const sec = this.getSecuritySettings();
+          const toolOptions = {
+            sandboxed: sec.sandboxEnabled,
+            guardrails: sec.guardrailsEnabled
+          };
+          const isFileMutation = toolCall.tool === 'fsTool' &&
+            ['writeFile', 'appendFile', 'deleteFile'].includes(toolCall.action);
+          const firstParam = Array.isArray(toolCall.params) ? toolCall.params[0] : toolCall.params;
+          const targetPath = typeof firstParam === 'string'
+            ? firstParam
+            : firstParam?.path || firstParam?.filePath || firstParam?.targetPath || '';
+          const undoBefore = isFileMutation ? await this.getFileUndoSnapshot(targetPath) : null;
           const workerNodeId = `worker-${toolCall.tool}`;
           liveSubAgentStore.upsertNode({
             id: workerNodeId,
@@ -1003,10 +1126,7 @@ class ChatService {
           });
           const toolRes = await api.send('tool:execute', {
             ...toolCall,
-            options: {
-              sandboxed: sec.sandboxEnabled,
-              guardrails: sec.guardrailsEnabled
-            }
+            options: toolOptions
           }).catch((e) => ({
             success: false,
             error: e.message
@@ -1064,15 +1184,27 @@ class ChatService {
           toolBlock.status = stepOk ? 'ok' : 'failed';
           toolBlock.label = `${toolCall.tool}.${toolCall.action}(${shortArgs})${nestedCount} → ${stepOk ? 'ok' : 'failed'} (${elapsedMs}ms)`;
           assistantMessage.executionSteps[assistantMessage.executionSteps.length - 1] = toolBlock.label;
-          if (onUpdate) onUpdate(conv);
 
-          if (
-            toolRes?.success &&
-            toolCall.tool === 'fsTool' &&
-            ['writeFile', 'appendFile', 'deleteFile', 'createDirectory'].includes(toolCall.action)
-          ) {
-            mutatedFiles = true;
+          if (stepOk && isFileMutation && undoBefore) {
+            const undoAfter = await this.getFileUndoSnapshot(targetPath);
+            if (undoAfter) {
+              const undoId = `file-undo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+              const undoFilePath = undoBefore.exists
+                ? undoBefore.path || targetPath
+                : undoAfter.path || targetPath;
+              const remembered = this.rememberFileUndo(undoId, {
+                filePath: undoFilePath,
+                before: undoBefore,
+                after: undoAfter
+              }, toolBlock);
+              if (!remembered) toolBlock.undoUnavailableReason = 'Undo is unavailable for this file.';
+            } else toolBlock.undoUnavailableReason = 'Undo is unavailable for this file.';
+          } else if (stepOk && isFileMutation) {
+            toolBlock.undoUnavailableReason = 'Undo is unavailable for this file.';
           }
+
+          if (toolRes?.success && isFileMutation) mutatedFiles = true;
+          if (onUpdate) onUpdate(conv);
 
           return `[Tool Result for ${toolCall.tool}.${toolCall.action}]\n${resultSummary}`;
         };
@@ -1153,6 +1285,7 @@ class ChatService {
     }
     this.saveConversations();
     updateStream(true);
+    await api.send('ghost:cursor:hide').catch(() => {});
     return assistantMessage;
   }
 }

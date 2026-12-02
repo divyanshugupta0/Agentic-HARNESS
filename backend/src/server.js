@@ -12,6 +12,7 @@ const { createDesktopAuthStore } = require('./desktopAuth');
 const { configurePassport } = require('./passport');
 const { SQLiteSessionStore } = require('./sqliteSessionStore');
 const { createUserRepository } = require('./users');
+const { createUpdaterService } = require('./services/updaterService');
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
 
@@ -28,7 +29,8 @@ async function start() {
   await desktopAuth.initialize();
   configurePassport(passport, config, users);
   const sessionStore = new SQLiteSessionStore(database);
-  const app = createApp({ config, passport, sessionStore, users, desktopAuth });
+  const updaterService = createUpdaterService(database);
+  const app = createApp({ config, passport, sessionStore, users, desktopAuth, updaterService });
 
   const server = app.listen(config.port, () => {
     console.log(`Authentication service listening on port ${config.port}`);

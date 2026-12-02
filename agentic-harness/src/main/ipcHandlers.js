@@ -1,6 +1,7 @@
 // IPC handlers for main process
 const { ipcMain, session, shell, dialog, BrowserWindow, nativeTheme, clipboard } = require('electron');
 const { showPipWindow, hidePipWindow, updatePipState, togglePipCompact, setPipOpacity } = require('./pipWindow');
+const { showAiCursorForGhostAction, hideAiCursor } = require('./aiCursorWindow');
 const fs = require('node:fs');
 const path = require('node:path');
 const { BaseAgent } = require('../agents/baseAgent');
@@ -431,11 +432,27 @@ function registerHandlers() {
   // Universal Tool Execution IPC Handler
   ipcMain.handle('tool:execute', async (event, { tool, action, params, options }) => {
     try {
+      const isBackgroundPointerAction = tool === 'ghost' &&
+        ['clickElement', 'clickCoordinates', 'setText', 'selectElement', 'expandElement', 'scrollWindow', 'pressKeyBackground', 'sendTextBackground'].includes(action);
+      if (isBackgroundPointerAction) {
+        await showAiCursorForGhostAction(action, params).catch(() => false);
+      } else if ((tool === 'ghost' && action === 'focusWindow') || ['robot', 'windowsOperator'].includes(tool)) {
+        hideAiCursor();
+      }
       const result = await executeTool(tool, action, params, options);
+      if (isBackgroundPointerAction && (!result?.success || result.result?.success === false)) hideAiCursor();
       return result;
     } catch (err) {
+      if (tool === 'ghost' && ['clickElement', 'clickCoordinates', 'setText', 'selectElement', 'expandElement', 'scrollWindow', 'pressKeyBackground', 'sendTextBackground'].includes(action)) {
+        hideAiCursor();
+      }
       return { success: false, error: err.message };
     }
+  });
+
+  ipcMain.handle('ghost:cursor:hide', () => {
+    hideAiCursor();
+    return { success: true };
   });
 
   ipcMain.handle('tool:list', async () => {

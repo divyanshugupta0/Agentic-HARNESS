@@ -40,6 +40,7 @@ function createWindow() {
       enableRemoteModule: false
     }
   });
+  mainWindow.maximize();
 
   // Explicitly remove menu from the window instance
   mainWindow.removeMenu();

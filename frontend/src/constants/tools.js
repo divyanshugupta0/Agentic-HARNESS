@@ -6,7 +6,7 @@ export const BUILTIN_TOOLS = [
   { id: 'robot', name: 'Windows Control (Robot.js)', description: 'Control mouse clicks, smooth movement, keyboard typing, shortcuts, and screenshots', active: true },
   { id: 'systemTool', name: 'System Telemetry', description: 'Monitor CPU load, RAM usage, storage volume, and network interfaces', active: true },
   { id: 'gitTool', name: 'Git Version Control', description: 'Inspect git status, view recent commits, branches, and diffs', active: true },
-  { id: 'ghost', name: 'Ghost Background Automation', description: 'Zero-hijack background UI automation, window inspection, and element control (NORTHTEKDevs/ghost)', active: true },
+  { id: 'ghost', name: 'Ghost Background Automation', description: 'Find and read UI controls, click, select, expand, scroll, enter text, wait for controls, and show a click-through AI cursor without moving your physical mouse.', active: true },
   { id: 'windowsOperator', name: 'Human Windows Operator', description: 'Full human-level OS control: launch apps, hotkeys (Win+R, Alt+Tab), drag-and-drop, speech, and workflows', active: true },
   { id: 'playwright', name: 'Playwright Browser', description: 'High-performance browser navigation, clicking, typing, and screenshots (microsoft/playwright)', active: true },
   { id: 'browserUse', name: 'Browser Use Agent', description: 'Autonomous multi-step browser agent loop (browser-use/browser-use)', active: true },

@@ -14,7 +14,7 @@ const TOOL_CATALOG = {
   searchTool: 'searchTool: webSearch(query)',
   webSearch: 'searchTool: webSearch(query)',
   robot: 'robot: getScreenSize(), getMousePos(), moveMouse(x, y), mouseClick(button), typeString(text), keyTap(key), captureScreen(), getActiveWindow(), runSequence(steps)',
-  ghost: 'ghost: listWindows(), inspectElements(hwnd), clickElement(hwnd, name), sendTextBackground(hwnd, text), focusWindow(hwnd)',
+  ghost: 'ghost: listWindows(titleFilter?), inspectElements(windowQuery, maxDepth?), findElements(windowQuery, query, maxResults?), getElementText(windowQuery, elementQuery), waitForElement(windowQuery, elementQuery, timeoutMs?, pollMs?), clickElement(windowQuery, elementQuery), clickCoordinates(windowQuery, x, y), setText(windowQuery, elementQuery, text), selectElement(windowQuery, elementQuery), expandElement(windowQuery, elementQuery, expand?), scrollWindow(windowQuery, direction, amount?), pressKeyBackground(windowQuery, key, elementQuery?), sendTextBackground(windowQuery, text), captureWindow(windowQuery, outputPath?), focusWindow(windowQuery), actThenVerify(actFn, verifyFn, timeoutMs?)',
   windowsOperator: 'windowsOperator: launchApp(name), pressHotkey(keys), seeScreen(), getActiveWindow(), click(x, y), type(text)',
   playwright: 'playwright: navigate(url), click(selector), type(selector, text), screenshot(path), getContent()',
   browserUse: 'browserUse: runBrowserAgent(task), getInteractiveElements(), getAgentState()',
@@ -50,6 +50,13 @@ const ACTION_TO_TOOL = {
   getDiskInfo: 'systemTool',
   getNetworkInfo: 'systemTool',
   webSearch: 'searchTool',
+  findElements: 'ghost',
+  getElementText: 'ghost',
+  waitForElement: 'ghost',
+  selectElement: 'ghost',
+  expandElement: 'ghost',
+  scrollWindow: 'ghost',
+  pressKeyBackground: 'ghost',
   getScreenSize: 'robot',
   getMousePos: 'robot',
   moveMouse: 'robot',
@@ -98,8 +105,11 @@ export function selectRelevantTools(userPrompt = '', activeToolIds = []) {
   if (/\b(browser|chrome|page|site|website|click|login|form|tab|playwright|stagehand)\b|https?:\/\//.test(text)) {
     addIfEnabled('playwright', 'browserUse', 'stagehand');
   }
-  if (/\b(app|desktop|window|windows|screen|screenshot|mouse|cursor|click|button|buttons|press|type|hotkey|key|shortcut|whatsapp|spotify|notepad|vscode|chrome|edge|browser|youtube|play|song|music|video|open|launch|start|close|minimize|maximize|switch|focus|scroll|drag|move|os|pc|computer|gui|robot|ghost|ui)\b|vs\s*code/i.test(text)) {
-    addIfEnabled('windowsOperator', 'ghost', 'robot', 'shellTool');
+  if (/\b(app|desktop|window|windows|screen|screenshot|mouse|cursor|click|button|buttons|press|type|hotkey|key|shortcut|whatsapp|spotify|notepad|vscode|chrome|edge|browser|youtube|play|song|music|video|open|launch|start|close|minimize|maximize|switch|focus|scroll|drag|move|os|pc|computer|gui|robot|ghost|ui|background)\b|separate mouse|independent mouse|without (?:disturbing|interrupting|taking over)|vs\s*code/i.test(text)) {
+    addIfEnabled('ghost', 'shellTool');
+    if (/\b(foreground|active screen|current screen|physical mouse|visible desktop)\b|move my mouse|take control of (?:the )?desktop/i.test(text)) {
+      addIfEnabled('windowsOperator', 'robot');
+    }
   }
   if (/\b(cpu|ram|memory|disk|system|hardware|network|ip)\b/.test(text)) {
     addIfEnabled('systemTool');
@@ -109,7 +119,7 @@ export function selectRelevantTools(userPrompt = '', activeToolIds = []) {
   }
 
   if (selected.size === 0) {
-    addIfEnabled('fsTool', 'shellTool', 'windowsOperator', 'robot', 'searchTool', 'projectTool');
+    addIfEnabled('fsTool', 'shellTool', 'windowsOperator', 'robot', 'ghost', 'searchTool', 'projectTool');
   }
   return selected.size > 0 ? activeToolIds.filter((id) => selected.has(id)) : activeToolIds;
 }
@@ -147,7 +157,7 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
 
   if (hasDesktopUi) {
     lines.push(
-      'Desktop UI: use windowsOperator.launchApp("code") to open VS Code or other apps, windowsOperator.seeScreen() for exact (x,y) click coordinates (text-only UIA+OCR), and batch multi-step actions + onError/onFailed/onSuccess/retries in ONE robot.runSequence([...]) call. Focus target window before typing.'
+      'Desktop control default: use Ghost background mode so the user can keep using the active screen and physical mouse. Discover controls with findElements/inspectElements, read non-password controls with getElementText, use waitForElement before asynchronous UI changes, and prefer clickElement, setText, selectElement, or expandElement over coordinates. scrollWindow and pressKeyBackground target the chosen window without moving the physical pointer; background key messages are best-effort and some apps ignore them. A visible, click-through AI cursor is only a visual indicator, marks the target when unobscured, and hides at task completion. Do not use robot or windowsOperator unless the user explicitly asks for foreground desktop control. If Ghost cannot perform the requested action, report the limitation instead of switching to foreground control.'
     );
   }
 

@@ -9,7 +9,7 @@ const { createUpdaterRouter } = require('./routes/updaterRoutes');
 
 function createApp({ config, passport, sessionStore, users, desktopAuth, updaterService }) {
   if (!config || !passport || !sessionStore || !users || !desktopAuth || !updaterService) {
-    throw new Error('config, passport, sessionStore, users, and desktopAuth are required');
+    throw new Error('config, passport, sessionStore, users, desktopAuth, and updaterService are required');
   }
 
   const app = express();

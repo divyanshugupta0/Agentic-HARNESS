@@ -4,7 +4,7 @@ import { api } from '../services/api';
 import { providerService } from '../services/providerService';
 
 const ACTIVE_TOOLS_STORAGE_KEY = 'agentic_harness_active_tools';
-const DEFAULT_ACTIVE_TOOLS = ['projectTool', 'fsTool', 'shellTool', 'httpTool', 'robot', 'windowsOperator'];
+const DEFAULT_ACTIVE_TOOLS = ['projectTool', 'fsTool', 'shellTool', 'httpTool', 'robot', 'ghost', 'windowsOperator'];
 
 const ChatContext = createContext(null);
 
@@ -22,7 +22,12 @@ export function ChatProvider({ children }) {
       const stored = localStorage.getItem(ACTIVE_TOOLS_STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          // Enable background window automation for existing installs as well.
+          const migrated = parsed.includes('ghost') ? parsed : [...parsed, 'ghost'];
+          if (migrated !== parsed) localStorage.setItem(ACTIVE_TOOLS_STORAGE_KEY, JSON.stringify(migrated));
+          return migrated;
+        }
       }
     } catch (_) {}
     return DEFAULT_ACTIVE_TOOLS;
@@ -168,6 +173,14 @@ export function ChatProvider({ children }) {
     setConversations([...chatService.getConversations()]);
   };
 
+  const canUndoFileChange = (undoId) => chatService.canUndoFileChange(undoId);
+
+  const undoFileChange = async (undoId) => {
+    const result = await chatService.undoFileChange(undoId);
+    setConversations([...chatService.getConversations()]);
+    return result;
+  };
+
   const toggleTool = (toolId) => {
     setActiveTools((prev) => {
       const next = prev.includes(toolId) ? prev.filter((id) => id !== toolId) : [...prev, toolId];
@@ -239,6 +252,8 @@ export function ChatProvider({ children }) {
         selectConversation,
         deleteConversation,
         renameConversation,
+        canUndoFileChange,
+        undoFileChange,
         searchQuery,
         setSearchQuery
       }}

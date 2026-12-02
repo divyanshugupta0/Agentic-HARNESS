@@ -14,6 +14,50 @@ const fs = require('fs');
 
 const isWindows = process.platform === 'win32';
 
+function psLiteral(value) {
+  return `'${String(value ?? '').replace(/'/g, "''")}'`;
+}
+
+const UIA_FIND_HELPERS = `
+function Find-GhostWindow($query) {
+  $root = [System.Windows.Automation.AutomationElement]::RootElement;
+  $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition);
+  foreach ($candidate in $windows) {
+    try {
+      $name = $candidate.Current.Name;
+      $processName = (Get-Process -Id $candidate.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName;
+      if ($name -like "*$query*" -or $processName -like "*$query*") { return $candidate; }
+    } catch {}
+  }
+  return $null;
+}
+function Find-GhostElement($win, $query) {
+  if (-not $win) { return $null; }
+  $elements = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition);
+  foreach ($candidate in $elements) {
+    try {
+      if ($candidate.Current.AutomationId -eq $query -or $candidate.Current.Name -like "*$query*") { return $candidate; }
+    } catch {}
+  }
+  return $null;
+}
+function Get-GhostElementInfo($element) {
+  $current = $element.Current;
+  $rect = $current.BoundingRectangle;
+  return [PSCustomObject]@{
+    name = $current.Name;
+    automationId = $current.AutomationId;
+    controlType = $current.ControlType.ProgrammaticName.Replace('ControlType.', '');
+    className = $current.ClassName;
+    isEnabled = $current.IsEnabled;
+    isOffscreen = $current.IsOffscreen;
+    isPassword = $current.IsPassword;
+    x = [int]$rect.X; y = [int]$rect.Y;
+    width = [int]$rect.Width; height = [int]$rect.Height
+  };
+}
+`;
+
 /**
  * Execute PowerShell script returning structured data
  */
@@ -171,6 +215,225 @@ async function listWindows(titleFilter = '') {
   } catch {
     return [];
   }
+}
+
+async function isWindowVisibleAtPoint(windowHandle, x, y) {
+  if (!isWindows) return false;
+  const targetHandle = Number(windowHandle);
+  const pointX = Math.round(Number(x));
+  const pointY = Math.round(Number(y));
+  if (!Number.isFinite(targetHandle) || !Number.isFinite(pointX) || !Number.isFinite(pointY)) return false;
+
+  const script = `
+    Add-Type -TypeDefinition @"
+    using System;
+    using System.Runtime.InteropServices;
+    [StructLayout(LayoutKind.Sequential)] public struct GhostPoint { public int X; public int Y; }
+    public class GhostVisibility {
+      [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(GhostPoint point);
+      [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    }
+"@;
+    $point = New-Object GhostPoint;
+    $point.X = ${pointX};
+    $point.Y = ${pointY};
+    $underPoint = [GhostVisibility]::GetAncestor([GhostVisibility]::WindowFromPoint($point), 2);
+    if ([long]$underPoint -eq ${targetHandle}) { 'true' } else { 'false' }
+  `;
+
+  try {
+    return (await runPowerShell(script)) === 'true';
+  } catch (_) {
+    return false;
+  }
+}
+
+async function findElements(windowQuery, query = '', maxResults = 30) {
+  if (!windowQuery) throw new Error('Target windowQuery is required.');
+  const limit = Math.max(1, Math.min(100, Number(maxResults) || 30));
+  const script = `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;
+    ${UIA_FIND_HELPERS}
+    $win = Find-GhostWindow ${psLiteral(windowQuery)};
+    if (-not $win) { 'WINDOW_NOT_FOUND'; exit 0; }
+    $query = ${psLiteral(query)};
+    $elements = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition);
+    $results = @();
+    foreach ($element in $elements) {
+      try {
+        $current = $element.Current;
+        if ((-not $query) -or $current.Name -like "*$query*" -or $current.AutomationId -like "*$query*" -or $current.ControlType.ProgrammaticName -like "*$query*") {
+          $results += Get-GhostElementInfo $element;
+          if ($results.Count -ge ${limit}) { break; }
+        }
+      } catch {}
+    }
+    ConvertTo-Json -InputObject @($results) -Depth 4 -Compress;
+  `;
+  const output = await runPowerShell(script);
+  if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
+  if (!output) return [];
+  try { return JSON.parse(output); } catch { return []; }
+}
+
+async function getElementText(windowQuery, elementQuery) {
+  if (!windowQuery || !elementQuery) throw new Error('Both windowQuery and elementQuery are required.');
+  const script = `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;
+    ${UIA_FIND_HELPERS}
+    $win = Find-GhostWindow ${psLiteral(windowQuery)};
+    if (-not $win) { 'WINDOW_NOT_FOUND'; exit 0; }
+    $element = Find-GhostElement $win ${psLiteral(elementQuery)};
+    if (-not $element) { 'ELEMENT_NOT_FOUND'; exit 0; }
+    if ($element.Current.IsPassword) { 'PASSWORD_FIELD'; exit 0; }
+    $text = '';
+    try { $text = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value; } catch {}
+    if (-not $text) {
+      try { $text = $element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(12000); } catch {}
+    }
+    if (-not $text) { $text = $element.Current.Name; }
+    if ($text.Length -gt 12000) { $text = $text.Substring(0, 12000) + ' [truncated]'; }
+    @{ success = $true; text = $text; element = (Get-GhostElementInfo $element) } | ConvertTo-Json -Depth 4 -Compress;
+  `;
+  const output = await runPowerShell(script);
+  if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
+  if (output === 'ELEMENT_NOT_FOUND') throw new Error(`Element matching "${elementQuery}" not found.`);
+  if (output === 'PASSWORD_FIELD') return { success: false, error: 'Password field values are not readable.' };
+  try { return JSON.parse(output); } catch { return { success: false, error: 'Could not read element text.' }; }
+}
+
+async function selectElement(windowQuery, elementQuery) {
+  if (!windowQuery || !elementQuery) throw new Error('Both windowQuery and elementQuery are required.');
+  const script = `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;
+    ${UIA_FIND_HELPERS}
+    $win = Find-GhostWindow ${psLiteral(windowQuery)};
+    if (-not $win) { 'WINDOW_NOT_FOUND'; exit 0; }
+    $element = Find-GhostElement $win ${psLiteral(elementQuery)};
+    if (-not $element) { 'ELEMENT_NOT_FOUND'; exit 0; }
+    try {
+      $pattern = $element.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern);
+      $pattern.Select();
+      'SELECTED';
+    } catch { 'NO_SELECTION_PATTERN'; }
+  `;
+  const output = await runPowerShell(script);
+  if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
+  if (output === 'ELEMENT_NOT_FOUND') throw new Error(`Element matching "${elementQuery}" not found.`);
+  return { success: output === 'SELECTED', target: elementQuery, status: output };
+}
+
+async function expandElement(windowQuery, elementQuery, expand = true) {
+  if (!windowQuery || !elementQuery) throw new Error('Both windowQuery and elementQuery are required.');
+  const shouldExpand = expand !== false;
+  const script = `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;
+    ${UIA_FIND_HELPERS}
+    $win = Find-GhostWindow ${psLiteral(windowQuery)};
+    if (-not $win) { 'WINDOW_NOT_FOUND'; exit 0; }
+    $element = Find-GhostElement $win ${psLiteral(elementQuery)};
+    if (-not $element) { 'ELEMENT_NOT_FOUND'; exit 0; }
+    try {
+      $pattern = $element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);
+      $state = $pattern.Current.ExpandCollapseState.ToString();
+      if (${shouldExpand ? '$true' : '$false'}) {
+        if ($state -ne 'Expanded') { $pattern.Expand(); }
+        'EXPANDED';
+      } else {
+        if ($state -ne 'Collapsed') { $pattern.Collapse(); }
+        'COLLAPSED';
+      }
+    } catch { 'NO_EXPAND_PATTERN'; }
+  `;
+  const output = await runPowerShell(script);
+  if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
+  if (output === 'ELEMENT_NOT_FOUND') throw new Error(`Element matching "${elementQuery}" not found.`);
+  return { success: output === (shouldExpand ? 'EXPANDED' : 'COLLAPSED'), target: elementQuery, status: output };
+}
+
+async function scrollWindow(windowQuery, direction = 'down', amount = 'page') {
+  if (!windowQuery) throw new Error('Target windowQuery is required.');
+  const dir = String(direction).toLowerCase();
+  const scrollAmount = String(amount).toLowerCase() === 'small' ? 'SmallIncrement' : 'LargeIncrement';
+  if (!['up', 'down', 'left', 'right'].includes(dir)) throw new Error('direction must be up, down, left, or right.');
+  const decrement = scrollAmount.replace('Increment', 'Decrement');
+  const horizontalAmount = dir === 'left' ? decrement : dir === 'right' ? scrollAmount : 'NoAmount';
+  const verticalAmount = dir === 'up' ? decrement : dir === 'down' ? scrollAmount : 'NoAmount';
+  const script = `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;
+    ${UIA_FIND_HELPERS}
+    $win = Find-GhostWindow ${psLiteral(windowQuery)};
+    if (-not $win) { 'WINDOW_NOT_FOUND'; exit 0; }
+    $elements = @($win) + @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition));
+    $horizontal = [System.Windows.Automation.ScrollAmount]::${horizontalAmount};
+    $vertical = [System.Windows.Automation.ScrollAmount]::${verticalAmount};
+    foreach ($element in $elements) {
+      try {
+        $pattern = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern);
+        $canScroll = if ('${dir}' -in @('left', 'right')) { $pattern.Current.HorizontallyScrollable } else { $pattern.Current.VerticallyScrollable };
+        if ($canScroll) {
+          $pattern.Scroll($horizontal, $vertical);
+          'SCROLLED'; exit 0;
+        }
+      } catch {}
+    }
+    'NO_SCROLL_PATTERN';
+  `;
+  const output = await runPowerShell(script);
+  if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
+  return { success: output === 'SCROLLED', direction: dir, amount: scrollAmount, status: output };
+}
+
+async function pressKeyBackground(windowQuery, key, elementQuery = '') {
+  if (!windowQuery || !key) throw new Error('windowQuery and key are required.');
+  const keys = {
+    ENTER: 13, RETURN: 13, ESC: 27, ESCAPE: 27, TAB: 9, SPACE: 32,
+    BACKSPACE: 8, DELETE: 46, DEL: 46, UP: 38, DOWN: 40,
+    LEFT: 37, RIGHT: 39, HOME: 36, END: 35, PAGEUP: 33, PAGEDOWN: 34
+  };
+  const keyName = String(key).toUpperCase().replace(/[ _-]/g, '');
+  const virtualKey = keys[keyName];
+  if (!virtualKey) throw new Error(`Unsupported background key "${key}".`);
+  const script = `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;
+    ${WIN32_BACKGROUND_DEFINITIONS}
+    ${UIA_FIND_HELPERS}
+    $win = Find-GhostWindow ${psLiteral(windowQuery)};
+    if (-not $win) { 'WINDOW_NOT_FOUND'; exit 0; }
+    $h = [IntPtr]$win.Current.NativeWindowHandle;
+    ${elementQuery ? `$element = Find-GhostElement $win ${psLiteral(elementQuery)}; if (-not $element) { 'ELEMENT_NOT_FOUND'; exit 0; }; if ($element.Current.NativeWindowHandle -gt 0) { $h = [IntPtr]$element.Current.NativeWindowHandle; }` : ''}
+    $keyDown = [GhostWin32]::PostMessage($h, 0x0100, [IntPtr]${virtualKey}, [IntPtr]0);
+    $keyUp = [GhostWin32]::PostMessage($h, 0x0101, [IntPtr]${virtualKey}, [IntPtr]([long]3221225473));
+    if ($keyDown -and $keyUp) { 'KEY_SENT'; } else { 'KEY_REJECTED'; }
+  `;
+  const output = await runPowerShell(script);
+  if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
+  if (output === 'ELEMENT_NOT_FOUND') throw new Error(`Element matching "${elementQuery}" not found.`);
+  return { success: output === 'KEY_SENT', key: keyName, target: elementQuery || windowQuery, status: output };
+}
+
+async function waitForElement(windowQuery, elementQuery, timeoutMs = 5000, pollMs = 250) {
+  if (!windowQuery || !elementQuery) throw new Error('Both windowQuery and elementQuery are required.');
+  const timeout = Math.max(100, Math.min(30000, Number(timeoutMs) || 5000));
+  const poll = Math.max(100, Math.min(2000, Number(pollMs) || 250));
+  const script = `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;
+    ${UIA_FIND_HELPERS}
+    $win = Find-GhostWindow ${psLiteral(windowQuery)};
+    if (-not $win) { 'WINDOW_NOT_FOUND'; exit 0; }
+    $deadline = (Get-Date).AddMilliseconds(${timeout});
+    do {
+      $element = Find-GhostElement $win ${psLiteral(elementQuery)};
+      if ($element) { Get-GhostElementInfo $element | ConvertTo-Json -Depth 3 -Compress; exit 0; }
+      Start-Sleep -Milliseconds ${poll};
+    } while ((Get-Date) -lt $deadline);
+    'TIMEOUT';
+  `;
+  const output = await runPowerShell(script);
+  if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
+  if (output === 'TIMEOUT') return { success: false, status: output, target: elementQuery };
+  try { return { success: true, element: JSON.parse(output) }; }
+  catch { return { success: false, error: 'Could not parse the element result.' }; }
 }
 
 /**
@@ -591,12 +854,20 @@ async function actThenVerify(actFn, verifyFn, timeoutMs = 5000) {
 module.exports = {
   // Discovery & Inspection
   listWindows,
+  isWindowVisibleAtPoint,
   inspectElements,
+  findElements,
+  getElementText,
+  waitForElement,
 
   // Zero-Hijack Background Actions
   clickElement,
   clickCoordinates,
   setText,
+  selectElement,
+  expandElement,
+  scrollWindow,
+  pressKeyBackground,
   sendTextBackground,
   captureWindow,
   focusWindow,

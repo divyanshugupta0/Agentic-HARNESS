@@ -112,8 +112,8 @@ const TOOL_SCHEMAS = [
   {
     id: 'ghost',
     name: 'Ghost Background OS Automation',
-    description: 'Zero-hijack background desktop automation: UI Automation accessibility tree inspection, background clicks/invokes, background text entry, and PrintWindow window capture (inspired by NORTHTEKDevs/ghost).',
-    actions: ['listWindows', 'inspectElements', 'clickElement', 'clickCoordinates', 'setText', 'sendTextBackground', 'captureWindow', 'focusWindow', 'actThenVerify']
+    description: 'Zero-hijack background desktop automation with a visible, click-through AI cursor: discover and inspect windows, find/read controls, invoke/select/expand controls, set text, scroll, send safe keys, wait for controls, and capture windows.',
+    actions: ['listWindows', 'inspectElements', 'findElements', 'getElementText', 'waitForElement', 'clickElement', 'clickCoordinates', 'setText', 'selectElement', 'expandElement', 'scrollWindow', 'pressKeyBackground', 'sendTextBackground', 'captureWindow', 'focusWindow', 'actThenVerify']
   },
   {
     id: 'windowsOperator',
