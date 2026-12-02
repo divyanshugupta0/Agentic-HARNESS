@@ -9,11 +9,13 @@ export function renderAuthGateMarkup() {
 
       <div class="auth-gate-card">
         <div class="auth-brand-badge">
-          <img
-            src="./assets/branding/version-updater-logo.svg"
-            alt="Open Anchor Updater"
-            class="auth-brand-logo"
-          />
+          <div class="auth-brand-lockup">
+            <img src="./assets/branding/open-anchor-icon.svg" alt="" class="auth-brand-mark" />
+            <div class="auth-brand-wordmark">
+              <strong>Open Anchor</strong>
+              <span>Version Updater</span>
+            </div>
+          </div>
           <p class="auth-subtitle">Sign in to manage Open Anchor releases</p>
         </div>
 

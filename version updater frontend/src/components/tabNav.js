@@ -5,7 +5,7 @@ export function renderTabNavMarkup() {
       <div class="sidebar__header" id="sidebarHeader">
         <div class="sidebar__brand">
           <img
-            src="./assets/branding/version-updater-icon.svg"
+            src="./assets/branding/open-anchor-icon.svg"
             alt="Open Anchor Updater"
             class="sidebar__logo-img"
           />
