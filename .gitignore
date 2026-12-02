@@ -1,3 +1,7 @@
 node_modules/
 **/.env*
 !**/.env.example
+
+# SQLite write-ahead log and shared-memory files are local runtime state.
+/backend/database/*-shm
+/backend/database/*-wal
