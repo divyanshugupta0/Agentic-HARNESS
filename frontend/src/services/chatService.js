@@ -1124,13 +1124,50 @@ class ChatService {
             to: workerNodeId,
             label: toolCall.action
           });
+          const toolCallPayload = { ...toolCall };
+          if (toolCallPayload.tool === 'shellTool' && toolCallPayload.action === 'runCommand') {
+            const projPath = fileService.getProjectRoot()?.path;
+            const rawParams = Array.isArray(toolCallPayload.params) ? [...toolCallPayload.params] : [toolCallPayload.params];
+            if (projPath) {
+              if (rawParams[0] && typeof rawParams[0] === 'object' && !Array.isArray(rawParams[0])) {
+                rawParams[0] = { cwd: projPath, ...rawParams[0] };
+              } else {
+                rawParams[1] = { cwd: projPath, ...(rawParams[1] || {}) };
+              }
+              toolCallPayload.params = rawParams;
+            }
+          }
+
           const toolRes = await api.send('tool:execute', {
-            ...toolCall,
+            ...toolCallPayload,
             options: toolOptions
           }).catch((e) => ({
             success: false,
             error: e.message
           }));
+
+          if (
+            toolCall.tool === 'shellTool' &&
+            toolCall.action === 'runCommand' &&
+            typeof window !== 'undefined'
+          ) {
+            const cmdArg = Array.isArray(toolCallPayload.params) ? toolCallPayload.params[0] : toolCallPayload.params;
+            const cmdText = typeof cmdArg === 'string' ? cmdArg : (cmdArg?.cmd || cmdArg?.command || '');
+            const r = toolRes?.result || {};
+            window.dispatchEvent(
+              new CustomEvent('workspace:terminal-log', {
+                detail: {
+                  cmd: cmdText,
+                  cwd: fileService.getProjectRoot()?.path || '',
+                  stdout: r.stdout || '',
+                  stderr: r.stderr || (toolRes?.success ? '' : toolRes?.error || ''),
+                  exitCode: r.exitCode ?? (toolRes?.success ? 0 : 1),
+                  durationMs: toolRes?.durationMs ?? r.durationMs ?? 0,
+                  source: 'agent'
+                }
+              })
+            );
+          }
           const elapsedMs = toolRes?.durationMs ?? (Date.now() - startedAt);
           liveSubAgentStore.upsertNode({
             id: workerNodeId,

@@ -1,6 +1,12 @@
 // IPC handlers for main process
 const { ipcMain, session, shell, dialog, BrowserWindow, nativeTheme, clipboard } = require('electron');
 const { showPipWindow, hidePipWindow, updatePipState, togglePipCompact, setPipOpacity } = require('./pipWindow');
+const {
+  createTerminalSession,
+  writeTerminalSession,
+  interruptTerminalSession,
+  killTerminalSession
+} = require('./terminalManager');
 const { showAiCursorForGhostAction, hideAiCursor } = require('./aiCursorWindow');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -436,6 +442,38 @@ function registerHandlers() {
     if (!win || win.isDestroyed()) return { success: false };
     win.webContents.toggleDevTools();
     return { success: true, isOpen: win.webContents.isDevToolsOpened() };
+  });
+
+  // Real System Streamed Terminal IPC Handlers
+  ipcMain.handle('terminal:create', async (event, { cwd, shell } = {}) => {
+    const sender = event.sender;
+    const info = createTerminalSession({
+      cwd,
+      shell,
+      onData: (payload) => {
+        if (!sender.isDestroyed()) {
+          sender.send('terminal:data', payload);
+        }
+      },
+      onExit: (payload) => {
+        if (!sender.isDestroyed()) {
+          sender.send('terminal:exit', payload);
+        }
+      }
+    });
+    return { success: true, ...info };
+  });
+
+  ipcMain.handle('terminal:write', async (_event, { id, data } = {}) => {
+    return writeTerminalSession(id, data);
+  });
+
+  ipcMain.handle('terminal:interrupt', async (_event, { id } = {}) => {
+    return interruptTerminalSession(id);
+  });
+
+  ipcMain.handle('terminal:kill', async (_event, { id } = {}) => {
+    return killTerminalSession(id);
   });
 
   // Universal Tool Execution IPC Handler

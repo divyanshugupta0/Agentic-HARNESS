@@ -43,6 +43,41 @@ class ApiService {
     }
 
     // Mock browser fallback for preview and development
+    if (channel === 'tool:execute') {
+      const apiBase =
+        typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL
+          ? import.meta.env.VITE_API_URL
+          : 'http://localhost:3001';
+      try {
+        const res = await fetch(`${apiBase}/api/tool/execute`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data || {})
+        });
+        return await res.json();
+      } catch (err) {
+        return { success: false, error: err?.message || 'Backend tool execution failed' };
+      }
+    }
+
+    if (channel.startsWith('terminal:')) {
+      const apiBase =
+        typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL
+          ? import.meta.env.VITE_API_URL
+          : 'http://localhost:3001';
+      const action = channel.split(':')[1];
+      try {
+        const res = await fetch(`${apiBase}/api/terminal/${action}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data || {})
+        });
+        return await res.json();
+      } catch (err) {
+        return { success: false, error: err?.message || 'Terminal API failed' };
+      }
+    }
+
     console.log(`[Browser Mock API: ${channel}]`, data);
     
     // Agent status channels

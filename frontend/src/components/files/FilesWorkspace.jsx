@@ -2,6 +2,7 @@ import React from 'react';
 import { FileExplorer } from './FileExplorer';
 import { FileTabs } from './FileTabs';
 import { FileEditor } from './FileEditor';
+import { IntegratedTerminal } from './IntegratedTerminal';
 
 export function FilesWorkspace() {
   return (
@@ -10,6 +11,7 @@ export function FilesWorkspace() {
       <div className="files-workspace__main">
         <FileTabs />
         <FileEditor />
+        <IntegratedTerminal />
       </div>
     </div>
   );
