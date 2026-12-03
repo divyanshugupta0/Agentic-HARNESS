@@ -11,6 +11,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
 import { ChatProvider } from './context/ChatContext';
 import { Workspace } from './pages/Workspace';
+import { AuthCallback } from './pages/AuthCallback';
 
 class AppErrorBoundary extends React.Component {
   constructor(props) {
@@ -66,15 +67,21 @@ class AppErrorBoundary extends React.Component {
 }
 
 export function App() {
+  const isAuthCallback = window.location.pathname === '/auth/callback';
+
   return (
     <AppErrorBoundary>
       <ThemeProvider>
         <AuthProvider>
-          <WorkspaceProvider>
-            <ChatProvider>
-              <Workspace />
-            </ChatProvider>
-          </WorkspaceProvider>
+          {isAuthCallback ? (
+            <AuthCallback />
+          ) : (
+            <WorkspaceProvider>
+              <ChatProvider>
+                <Workspace />
+              </ChatProvider>
+            </WorkspaceProvider>
+          )}
         </AuthProvider>
       </ThemeProvider>
     </AppErrorBoundary>

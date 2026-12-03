@@ -1,6 +1,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { verifyPassword } = require('../users');
+const { renderDesktopCallbackPage } = require('../desktopCallbackPage');
 
 const PROVIDERS = new Set(['google', 'github', 'microsoft', 'facebook']);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -24,8 +25,8 @@ function createAuthRouter(passport, config, users, desktopAuth) {
   }
 
   const router = express.Router();
-  const successUrl = `${config.frontendUrl}/?auth=success`;
-  const failureUrl = `${config.frontendUrl}/?auth=error`;
+  const successUrl = `${config.frontendUrl}/auth/callback?auth=success`;
+  const failureUrl = `${config.frontendUrl}/auth/callback?auth=error`;
   router.use(['/signup', '/login'], rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,
@@ -158,7 +159,15 @@ function createAuthRouter(passport, config, users, desktopAuth) {
             delete req.session.desktopAuthTicket;
             return req.session.save((saveError) => {
               if (saveError) return next(saveError);
-              return res.status(401).type('text').send('Sign-in was canceled. You can close this tab and return to OpenAnchor.');
+              return res.status(401)
+                .setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data: https:;")
+                .setHeader('Cache-Control', 'no-store')
+                .type('html')
+                .send(renderDesktopCallbackPage({
+                  status: 'error',
+                  provider,
+                  message: 'Sign-in was canceled before authorization completed.'
+                }));
             });
           }
           return res.redirect(failureUrl);
@@ -179,7 +188,15 @@ function createAuthRouter(passport, config, users, desktopAuth) {
               return req.session.save((saveError) => {
                 if (saveError) return next(saveError);
                 if (desktopTicket) {
-                  return res.status(200).type('text').send('Sign-in complete. You can close this tab and return to OpenAnchor.');
+                  return res.status(200)
+                    .setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data: https:;")
+                    .setHeader('Cache-Control', 'no-store')
+                    .type('html')
+                    .send(renderDesktopCallbackPage({
+                      status: 'success',
+                      provider,
+                      user: safeUser(user)
+                    }));
                 }
                 return res.redirect(successUrl);
               });
