@@ -45,6 +45,18 @@ function createWindow() {
   mainWindow.removeMenu();
   mainWindow.setMenuBarVisibility(false);
 
+  // Allow F12 or Ctrl+Shift+I (Cmd+Option+I on macOS) to toggle DevTools even with menu removed
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const isF12 = input.key === 'F12';
+    const isInspectorShortcut =
+      (input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i';
+    if (isF12 || isInspectorShortcut) {
+      event.preventDefault();
+      mainWindow.webContents.toggleDevTools();
+    }
+  });
+
   // Automatically grant microphone & clipboard permissions
   const ALLOWED_PERMISSIONS = new Set([
     'media',

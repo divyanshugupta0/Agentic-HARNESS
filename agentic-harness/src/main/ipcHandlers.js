@@ -429,6 +429,15 @@ function registerHandlers() {
     return { success: true };
   });
 
+  ipcMain.handle('app:toggle-devtools', async (event) => {
+    const win =
+      BrowserWindow.fromWebContents(event.sender) ||
+      BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && !w.getTitle().includes('Live PiP'));
+    if (!win || win.isDestroyed()) return { success: false };
+    win.webContents.toggleDevTools();
+    return { success: true, isOpen: win.webContents.isDevToolsOpened() };
+  });
+
   // Universal Tool Execution IPC Handler
   ipcMain.handle('tool:execute', async (event, { tool, action, params, options }) => {
     try {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Sliders, Check } from 'lucide-react';
+import { Check, Terminal } from 'lucide-react';
 import { Button } from '../common/Button';
+import { api } from '../../services/api';
 
 export function GeneralSettings() {
   const [workspaceName, setWorkspaceName] = useState('OpenAnchor Workspace');
@@ -48,7 +49,7 @@ export function GeneralSettings() {
           />
         </div>
 
-        <div className="appearance-settings__row appearance-settings__row--last">
+        <div className="appearance-settings__row">
           <div className="appearance-settings__row-label">
             <span>Audio & Sound Feedback</span>
             <small>Play subtle audio chimes when tasks complete.</small>
@@ -59,6 +60,21 @@ export function GeneralSettings() {
             onChange={(e) => setSoundEffects(e.target.checked)}
             style={{ width: '16px', height: '16px', cursor: 'pointer' }}
           />
+        </div>
+
+        <div className="appearance-settings__row appearance-settings__row--last">
+          <div className="appearance-settings__row-label">
+            <span>Developer Tools</span>
+            <small>Open Electron DevTools (or press F12 / Ctrl+Shift+I).</small>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Terminal}
+            onClick={() => api.send('app:toggle-devtools').catch(() => {})}
+          >
+            Open DevTools
+          </Button>
         </div>
       </div>
 

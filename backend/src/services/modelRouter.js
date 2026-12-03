@@ -221,9 +221,10 @@ function buildTargetRequest({ provider, model, messages, audio, images, files })
     if (apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
     }
+    const completionUrl = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
     return {
       type,
-      url: `${base}/chat/completions`,
+      url: completionUrl,
       headers,
       body: {
         model: modelId,
@@ -268,9 +269,14 @@ function extractResponseContent(type, data) {
     return Array.isArray(blocks) ? blocks.map((b) => b.text || '').join('') : '';
   }
   if (type === 'ollama') {
-    return data.message?.content || '';
+    return data.message?.content || data.response || '';
   }
-  return data.choices?.[0]?.message?.content || '';
+  const choice = data.choices?.[0];
+  const msgContent = choice?.message?.content ?? choice?.delta?.content;
+  if (Array.isArray(msgContent)) {
+    return msgContent.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('');
+  }
+  return msgContent || choice?.text || data.output_text || data.generated_text || data.response || data.text || '';
 }
 
 async function routeModelRequest({ provider, model, messages, audio }, fetchImpl = fetch) {
@@ -484,7 +490,7 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
     method: 'POST',
     headers: target.headers,
     body: JSON.stringify(streamBody),
-    signal: AbortSignal.timeout(60000)
+    signal: AbortSignal.timeout(180000)
   });
 
   if (!response.ok) {
@@ -504,8 +510,17 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
     throw err;
   }
 
-  if (!response.body || typeof response.body.getReader !== 'function') {
+  const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+  const isJsonResponse =
+    contentType.includes('application/json') && !contentType.includes('text/event-stream');
+
+  if (isJsonResponse || !response.body || typeof response.body.getReader !== 'function') {
     const payload = await response.json().catch(() => ({}));
+    const thinking =
+      payload?.choices?.[0]?.message?.reasoning_content ||
+      payload?.choices?.[0]?.message?.reasoning ||
+      '';
+    if (thinking && onThinking) onThinking(thinking);
     const text = extractResponseContent(target.type, payload);
     if (text && onChunk) onChunk(text);
     return { provider: target.type, model, endpoint: streamUrl, content: text };
@@ -514,6 +529,7 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let rawBody = '';
   let fullContent = '';
 
   const emit = (delta) => {
@@ -527,71 +543,113 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
     if (onThinking) onThinking(delta);
   };
 
+  const processLine = (rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return;
+
+    if (target.type === 'ollama') {
+      try {
+        const obj = JSON.parse(line);
+        if (obj?.message?.thinking) emitThinking(obj.message.thinking);
+        if (obj?.message?.content) emit(obj.message.content);
+      } catch (_) {}
+      return;
+    }
+
+    if (!line.startsWith('data:')) return;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') return;
+
+    let obj;
+    try {
+      obj = JSON.parse(dataStr);
+    } catch (_) {
+      return;
+    }
+
+    if (obj?.error) {
+      const streamErrMsg =
+        obj.error?.metadata?.raw ||
+        obj.error?.message ||
+        (typeof obj.error === 'string' ? obj.error : JSON.stringify(obj.error));
+      throw Object.assign(new Error(streamErrMsg), { status: obj.error?.code || 502 });
+    }
+
+    try {
+      if (target.type === 'gemini') {
+        const parts = obj.candidates?.[0]?.content?.parts;
+        if (Array.isArray(parts)) {
+          for (const p of parts) {
+            if (!p?.text) continue;
+            if (p.thought) emitThinking(p.text);
+            else emit(p.text);
+          }
+        }
+      } else if (target.type === 'anthropic') {
+        if (obj.type === 'content_block_delta') {
+          if (obj.delta?.type === 'thinking_delta' && obj.delta?.thinking) {
+            emitThinking(obj.delta.thinking);
+          } else if (obj.delta?.text) {
+            emit(obj.delta.text);
+          }
+        }
+      } else {
+        const choice = obj.choices?.[0];
+        const choiceDelta = choice?.delta;
+        if (choiceDelta?.reasoning_content) emitThinking(choiceDelta.reasoning_content);
+        else if (choiceDelta?.reasoning) emitThinking(choiceDelta.reasoning);
+        if (choiceDelta?.content) {
+          emit(
+            Array.isArray(choiceDelta.content)
+              ? choiceDelta.content.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('')
+              : choiceDelta.content
+          );
+        } else if (choice?.message?.content || choice?.text) {
+          emit(extractResponseContent(target.type, obj));
+        } else if (obj.output_text || obj.generated_text || obj.response || obj.text) {
+          emit(extractResponseContent(target.type, obj));
+        }
+      }
+    } catch (_) {}
+  };
+
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    const chunkText = decoder.decode(value, { stream: true });
+    rawBody += chunkText;
+    buffer += chunkText;
 
     const lines = buffer.split(/\r?\n/);
     buffer = lines.pop() || '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) continue;
+      processLine(rawLine);
+    }
+  }
 
-      if (target.type === 'ollama') {
-        try {
-          const obj = JSON.parse(line);
-          if (obj?.message?.thinking) emitThinking(obj.message.thinking);
-          if (obj?.message?.content) emit(obj.message.content);
-        } catch (_) {}
-        continue;
+  if (buffer.trim()) {
+    processLine(buffer);
+  }
+
+  // Fallback for OpenAI-compatible / Cloudflare-tunneled servers that return a plain JSON body
+  // even when stream: true was requested without an application/json Content-Type header.
+  if (!fullContent && rawBody.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawBody.trim());
+      if (parsed?.error) {
+        const errMsg = parsed.error?.message || (typeof parsed.error === 'string' ? parsed.error : JSON.stringify(parsed.error));
+        throw Object.assign(new Error(errMsg), { status: parsed.error?.code || 502 });
       }
-
-      if (!line.startsWith('data:')) continue;
-      const dataStr = line.slice(5).trim();
-      if (!dataStr || dataStr === '[DONE]') continue;
-
-      let obj;
-      try {
-        obj = JSON.parse(dataStr);
-      } catch (_) {
-        continue;
-      }
-
-      if (obj?.error) {
-        const streamErrMsg =
-          obj.error?.metadata?.raw ||
-          obj.error?.message ||
-          (typeof obj.error === 'string' ? obj.error : JSON.stringify(obj.error));
-        throw Object.assign(new Error(streamErrMsg), { status: obj.error?.code || 502 });
-      }
-
-      try {
-        if (target.type === 'gemini') {
-          const parts = obj.candidates?.[0]?.content?.parts;
-          if (Array.isArray(parts)) {
-            for (const p of parts) {
-              if (!p?.text) continue;
-              if (p.thought) emitThinking(p.text);
-              else emit(p.text);
-            }
-          }
-        } else if (target.type === 'anthropic') {
-          if (obj.type === 'content_block_delta') {
-            if (obj.delta?.type === 'thinking_delta' && obj.delta?.thinking) {
-              emitThinking(obj.delta.thinking);
-            } else if (obj.delta?.text) {
-              emit(obj.delta.text);
-            }
-          }
-        } else {
-          const choiceDelta = obj.choices?.[0]?.delta;
-          if (choiceDelta?.reasoning_content) emitThinking(choiceDelta.reasoning_content);
-          else if (choiceDelta?.reasoning) emitThinking(choiceDelta.reasoning);
-          if (choiceDelta?.content) emit(choiceDelta.content);
-        }
-      } catch (_) {}
+      const thinking =
+        parsed?.choices?.[0]?.message?.reasoning_content ||
+        parsed?.choices?.[0]?.message?.reasoning ||
+        '';
+      if (thinking) emitThinking(thinking);
+      const extracted = extractResponseContent(target.type, parsed);
+      if (extracted) emit(extracted);
+    } catch (err) {
+      if (err?.status) throw err;
     }
   }
 

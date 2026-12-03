@@ -207,3 +207,48 @@ test('streamModelRequest streams Gemini SSE chunks in real time', async () => {
   assert.equal(res.content, 'Hello world!');
 });
 
+test('streamModelRequest handles custom OpenAI-compatible non-streaming JSON responses (Colab / Cloudflare)', async () => {
+  const encoder = new TextEncoder();
+  const jsonPayload = JSON.stringify({
+    choices: [{ message: { role: 'assistant', content: 'Hello from Colab!' } }]
+  });
+
+  const mockFetch = async () => {
+    let sent = false;
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/plain' }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (!sent) {
+              sent = true;
+              return { value: encoder.encode(jsonPayload), done: false };
+            }
+            return { value: undefined, done: true };
+          }
+        })
+      }
+    };
+  };
+
+  const received = [];
+  const res = await streamModelRequest(
+    {
+      provider: {
+        type: 'custom',
+        baseURL: 'https://demo-colab.trycloudflare.com/v1',
+        apiKey: ''
+      },
+      model: 'colab-llama',
+      messages: [{ role: 'user', content: 'Hi' }],
+      onChunk: (d) => received.push(d)
+    },
+    mockFetch
+  );
+
+  assert.deepEqual(received, ['Hello from Colab!']);
+  assert.equal(res.content, 'Hello from Colab!');
+});
+
