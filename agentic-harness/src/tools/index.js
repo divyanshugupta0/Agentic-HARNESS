@@ -113,13 +113,13 @@ const TOOL_SCHEMAS = [
     id: 'ghost',
     name: 'Ghost Background OS Automation',
     description: 'Zero-hijack background desktop automation with a visible, click-through AI cursor: discover and inspect windows, find/read controls, invoke/select/expand controls, set text, scroll, send safe keys, wait for controls, and capture windows.',
-    actions: ['listWindows', 'inspectElements', 'findElements', 'getElementText', 'waitForElement', 'clickElement', 'clickCoordinates', 'setText', 'selectElement', 'expandElement', 'scrollWindow', 'pressKeyBackground', 'sendTextBackground', 'captureWindow', 'focusWindow', 'actThenVerify']
+    actions: ['listWindows', 'inspectElements', 'findElements', 'getElementText', 'waitForElement', 'clickElement', 'clickCoordinates', 'setText', 'selectElement', 'expandElement', 'scrollWindow', 'scrollPercent', 'pressKeyBackground', 'sendTextBackground', 'captureWindow', 'focusWindow', 'actThenVerify']
   },
   {
     id: 'windowsOperator',
     name: 'Full Windows Human Operator',
     description: 'Complete human-like desktop access: smooth mouse, double-click, right-click, drag & drop, typing, system hotkeys (Win+R, Alt+Tab, Ctrl+C/V/S, Alt+F4), app launching/closing, text-only UIA+OCR screen perception with exact (x,y) click pixels (seeScreen), and voice.',
-    actions: ['moveMouseSmooth', 'click', 'doubleClick', 'rightClick', 'dragAndDrop', 'scroll', 'clickAndType', 'type', 'pressHotkey', 'openStartMenu', 'openRunDialog', 'showDesktop', 'switchApp', 'copy', 'paste', 'selectAll', 'save', 'closeActiveWindow', 'openTaskManager', 'launchApp', 'openWithDefault', 'closeWindow', 'setWindowState', 'switchWindow', 'seeScreen', 'getActiveWindow', 'speak', 'notify', 'runHumanWorkflow']
+    actions: ['moveMouseSmooth', 'click', 'doubleClick', 'rightClick', 'dragAndDrop', 'scroll', 'scrollAt', 'clickAndType', 'type', 'pressHotkey', 'openStartMenu', 'openRunDialog', 'showDesktop', 'switchApp', 'copy', 'paste', 'selectAll', 'save', 'closeActiveWindow', 'openTaskManager', 'launchApp', 'openWithDefault', 'closeWindow', 'setWindowState', 'switchWindow', 'seeScreen', 'getActiveWindow', 'speak', 'notify', 'runHumanWorkflow']
   },
   {
     id: 'playwright',

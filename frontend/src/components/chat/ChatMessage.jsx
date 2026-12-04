@@ -64,6 +64,63 @@ function ThinkingBadge({ text, isStreaming }) {
   );
 }
 
+function ToolCallBlock({ block, undoAvailable, undoingId, onUndo, undoError }) {
+  const [isResultOpen, setIsResultOpen] = useState(false);
+  const hasResult = Boolean(block.result);
+
+  return (
+    <div className="chat-message__tool-row">
+      <div
+        className={`chat-message__tool-chip${hasResult ? ' chat-message__tool-chip--clickable' : ''}`}
+        onClick={hasResult ? () => setIsResultOpen((prev) => !prev) : undefined}
+        title={hasResult ? (isResultOpen ? 'Hide tool result' : 'Show tool result sent to LLM') : undefined}
+      >
+        <Terminal size={12} />
+        <span>{block.label}</span>
+        {undoAvailable && (
+          <button
+            type="button"
+            className="chat-message__undo-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUndo(block.undoId);
+            }}
+            disabled={undoingId === block.undoId}
+            title={`Undo changes to ${block.undoPath}`}
+          >
+            <Undo2 size={12} />
+            <span>{undoingId === block.undoId ? 'Undoing…' : 'Undo'}</span>
+          </button>
+        )}
+        {block.undoState === 'undone' && <span className="chat-message__undone-label">Undone</span>}
+        {(block.undoUnavailableReason || (block.undoState === 'available' && !undoAvailable)) && (
+          <span className="chat-message__undo-unavailable">Undo unavailable</span>
+        )}
+        {hasResult && (
+          <button
+            type="button"
+            className="chat-message__tool-toggle"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsResultOpen((prev) => !prev);
+            }}
+            aria-label={isResultOpen ? 'Hide tool result' : 'Show tool result'}
+            aria-expanded={isResultOpen}
+          >
+            {isResultOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </button>
+        )}
+      </div>
+      {undoError && (
+        <span className="chat-message__undo-error" role="status">{undoError}</span>
+      )}
+      {isResultOpen && hasResult && (
+        <pre className="chat-message__tool-result">{block.result}</pre>
+      )}
+    </div>
+  );
+}
+
 export function ChatMessage({ message }) {
   const isUser = message.role === 'user';
   const { openProjectFolder } = useWorkspace();
@@ -211,31 +268,14 @@ export function ChatMessage({ message }) {
               if (block.type === 'tool') {
                 const undoAvailable = block.undoId && canUndoFileChange(block.undoId);
                 return (
-                  <div key={`b-${idx}`} className="chat-message__tool-row">
-                    <div className="chat-message__tool-chip">
-                      <Terminal size={12} />
-                      <span>{block.label}</span>
-                      {undoAvailable && (
-                        <button
-                          type="button"
-                          className="chat-message__undo-btn"
-                          onClick={() => handleUndoFileChange(block.undoId)}
-                          disabled={undoingId === block.undoId}
-                          title={`Undo changes to ${block.undoPath}`}
-                        >
-                          <Undo2 size={12} />
-                          <span>{undoingId === block.undoId ? 'Undoing…' : 'Undo'}</span>
-                        </button>
-                      )}
-                      {block.undoState === 'undone' && <span className="chat-message__undone-label">Undone</span>}
-                      {(block.undoUnavailableReason || (block.undoState === 'available' && !undoAvailable)) && (
-                        <span className="chat-message__undo-unavailable">Undo unavailable</span>
-                      )}
-                    </div>
-                    {block.undoId && undoErrors[block.undoId] && (
-                      <span className="chat-message__undo-error" role="status">{undoErrors[block.undoId]}</span>
-                    )}
-                  </div>
+                  <ToolCallBlock
+                    key={`b-${idx}`}
+                    block={block}
+                    undoAvailable={undoAvailable}
+                    undoingId={undoingId}
+                    onUndo={handleUndoFileChange}
+                    undoError={block.undoId ? undoErrors[block.undoId] : null}
+                  />
                 );
               }
               if (block.type === 'text') {

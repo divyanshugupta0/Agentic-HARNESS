@@ -144,7 +144,8 @@ const MOUSE_FLAGS = {
   RIGHT_UP: 0x0010,
   MIDDLE_DOWN: 0x0020,
   MIDDLE_UP: 0x0040,
-  WHEEL: 0x0800
+  WHEEL: 0x0800,
+  HWHEEL: 0x01000
 };
 
 // C# User32 wrapper definition for fast Win32 API calls
@@ -344,23 +345,40 @@ async function dragMouse(x, y) {
 }
 
 /**
- * Scroll mouse wheel
- * @param {'up'|'down'} [direction='down']
- * @param {number} [amount=1]
+ * Scroll mouse wheel (vertical or horizontal), optionally at (x, y) coordinates.
+ * @param {'up'|'down'|'left'|'right'} [direction='down']
+ * @param {number|'small'|'medium'|'page'|'large'} [amount=3]
+ * @param {number|null} [x=null]
+ * @param {number|null} [y=null]
  */
-async function mouseScroll(direction = 'down', amount = 1) {
-  if (nativeRobot && nativeRobot.scrollMouse) {
-    nativeRobot.scrollMouse(0, direction === 'down' ? -amount * 120 : amount * 120);
-    return { success: true, direction, amount };
+async function mouseScroll(direction = 'down', amount = 3, x = null, y = null) {
+  const normDir = String(direction || 'down').toLowerCase();
+  const presetMap = { small: 1, medium: 4, page: 8, large: 12 };
+  const clicks = Math.max(
+    1,
+    Math.min(100, Number.isFinite(Number(amount)) ? Math.round(Number(amount)) : (presetMap[String(amount).toLowerCase()] || 3))
+  );
+
+  if (x !== null && x !== undefined && y !== null && y !== undefined) {
+    await moveMouse(x, y);
   }
 
-  const clicks = direction === 'down' ? -amount * 120 : amount * 120;
+  if (nativeRobot && nativeRobot.scrollMouse && (normDir === 'up' || normDir === 'down')) {
+    nativeRobot.scrollMouse(0, normDir === 'down' ? -clicks * 120 : clicks * 120);
+    return { success: true, direction: normDir, amount: clicks, x, y };
+  }
+
+  const isHorizontal = normDir === 'left' || normDir === 'right';
+  const flag = isHorizontal ? MOUSE_FLAGS.HWHEEL : MOUSE_FLAGS.WHEEL;
+  const sign = normDir === 'down' || normDir === 'left' ? -1 : 1;
+  const delta = sign * clicks * 120;
   const script = `
     ${USER32_TYPE_DEFINITION}
-    [Win32Robot]::mouse_event(${MOUSE_FLAGS.WHEEL}, 0, 0, [uint32]${clicks}, 0);
+    $dw = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int](${delta})), 0);
+    [Win32Robot]::mouse_event(${flag}, 0, 0, $dw, 0);
   `;
   await runPowerShell(script);
-  return { success: true, direction, amount };
+  return { success: true, direction: normDir, amount: clicks, x, y };
 }
 
 /**

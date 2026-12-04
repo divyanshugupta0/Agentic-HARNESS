@@ -1220,6 +1220,7 @@ class ChatService {
           const stepOk = Boolean(toolRes?.success) && !(rawResult && typeof rawResult === 'object' && rawResult.success === false);
           toolBlock.status = stepOk ? 'ok' : 'failed';
           toolBlock.label = `${toolCall.tool}.${toolCall.action}(${shortArgs})${nestedCount} → ${stepOk ? 'ok' : 'failed'} (${elapsedMs}ms)`;
+          toolBlock.result = `[Tool Result for ${toolCall.tool}.${toolCall.action}]\n${resultSummary}`;
           assistantMessage.executionSteps[assistantMessage.executionSteps.length - 1] = toolBlock.label;
 
           if (stepOk && isFileMutation && undoBefore) {

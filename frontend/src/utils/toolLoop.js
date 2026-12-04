@@ -13,9 +13,9 @@ const TOOL_CATALOG = {
   systemTool: 'systemTool: getSystemInfo(), getCpuInfo(), getMemoryInfo(), getDiskInfo(), getNetworkInfo()',
   searchTool: 'searchTool: webSearch(query)',
   webSearch: 'searchTool: webSearch(query)',
-  robot: 'robot: getScreenSize(), getMousePos(), moveMouse(x, y), mouseClick(button), typeString(text), keyTap(key), captureScreen(), getActiveWindow(), runSequence(steps)',
-  ghost: 'ghost: listWindows(titleFilter?), inspectElements(windowQuery, maxDepth?), findElements(windowQuery, query, maxResults?), getElementText(windowQuery, elementQuery), waitForElement(windowQuery, elementQuery, timeoutMs?, pollMs?), clickElement(windowQuery, elementQuery), clickCoordinates(windowQuery, x, y), setText(windowQuery, elementQuery, text), selectElement(windowQuery, elementQuery), expandElement(windowQuery, elementQuery, expand?), scrollWindow(windowQuery, direction, amount?), pressKeyBackground(windowQuery, key, elementQuery?), sendTextBackground(windowQuery, text), captureWindow(windowQuery, outputPath?), focusWindow(windowQuery), actThenVerify(actFn, verifyFn, timeoutMs?)',
-  windowsOperator: 'windowsOperator: launchApp(name), pressHotkey(keys), seeScreen(), getActiveWindow(), click(x, y), type(text)',
+  robot: 'robot: getScreenSize(), getMousePos(), moveMouse(x, y), mouseClick(button), mouseScroll(direction, amount?, x?, y?), typeString(text), keyTap(key), captureScreen(), getActiveWindow(), runSequence(steps)',
+  ghost: 'ghost: listWindows(titleFilter?), inspectElements(windowQuery, maxDepth?), findElements(windowQuery, query, maxResults?), getElementText(windowQuery, elementQuery), waitForElement(windowQuery, elementQuery, timeoutMs?, pollMs?), clickElement(windowQuery, elementQuery), clickCoordinates(windowQuery, x, y), setText(windowQuery, elementQuery, text), selectElement(windowQuery, elementQuery), expandElement(windowQuery, elementQuery, expand?), scrollWindow(windowQuery, direction, amount?), scrollPercent(windowQuery, verticalPercent?, horizontalPercent?), pressKeyBackground(windowQuery, key, elementQuery?), sendTextBackground(windowQuery, text), captureWindow(windowQuery, outputPath?), focusWindow(windowQuery), actThenVerify(actFn, verifyFn, timeoutMs?)',
+  windowsOperator: 'windowsOperator: launchApp(name), pressHotkey(keys), seeScreen(), getActiveWindow(), click(x, y), scroll(direction, amount?, x?, y?), scrollAt(x, y, direction, amount?), type(text)',
   playwright: 'playwright: navigate(url), click(selector), type(selector, text), screenshot(path), getContent()',
   browserUse: 'browserUse: runBrowserAgent(task), getInteractiveElements(), getAgentState()',
   stagehand: 'stagehand: act(instruction), extract(instruction), observe(instruction)',
@@ -56,6 +56,9 @@ const ACTION_TO_TOOL = {
   selectElement: 'ghost',
   expandElement: 'ghost',
   scrollWindow: 'ghost',
+  scrollPercent: 'ghost',
+  scroll: 'windowsOperator',
+  scrollAt: 'windowsOperator',
   pressKeyBackground: 'ghost',
   getScreenSize: 'robot',
   getMousePos: 'robot',
@@ -243,34 +246,81 @@ function normalizeParsedCall(tool, action, params) {
   return { tool: resolvedTool, action: resolvedAction, params: normalizedParams };
 }
 
+function extractBalancedJsonObjects(str) {
+  const results = [];
+  for (let i = 0; i < str.length; i += 1) {
+    if (str[i] !== '{') continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < str.length; j += 1) {
+      const ch = str[j];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\' && inString) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (!inString) {
+        if (ch === '{') depth += 1;
+        else if (ch === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            results.push(str.slice(i, j + 1));
+            i = j;
+            break;
+          }
+        }
+      }
+    }
+  }
+  return results;
+}
+
 export function parseToolCalls(text) {
   if (!text) return [];
   const str = String(text);
   const calls = [];
 
-  // 1. All fenced ```tool_call / ```json { "tool": ... } ``` or <tool_call>{ ... }</tool_call>
-  const jsonRegex = /```(?:tool_call|json)?\s*([\s\S]*?)```|<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/gi;
+  // 1. All fenced ```tool_call / ```json { "tool": ... } ``` (including unclosed trailing fence) or <tool_call>{ ... }</tool_call>
+  const jsonRegex = /```(?:tool_call|json)?\s*([\s\S]*?)(?:```|$)|<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/gi;
   let jm;
   while ((jm = jsonRegex.exec(str)) !== null) {
-    const rawJson = (jm[1] || jm[2] || '').trim();
+    const rawBlock = (jm[1] || jm[2] || '').trim();
+    if (!rawBlock) continue;
     try {
-      const parsed = JSON.parse(rawJson);
+      const parsed = JSON.parse(rawBlock);
       if (parsed && typeof parsed.tool === 'string') {
-        const call = normalizeParsedCall(parsed.tool, parsed.action, parsed.params);
+        const call = normalizeParsedCall(parsed.tool, parsed.action, parsed.params ?? parsed.arguments);
         if (call) calls.push(call);
+        continue;
       }
     } catch (_) { }
+    for (const candidate of extractBalancedJsonObjects(rawBlock)) {
+      try {
+        const parsed = JSON.parse(candidate);
+        if (parsed && typeof parsed.tool === 'string') {
+          const call = normalizeParsedCall(parsed.tool, parsed.action, parsed.params ?? parsed.arguments);
+          if (call) calls.push(call);
+        }
+      } catch (_) { }
+    }
   }
 
-  // 1b. Bare top-level JSON {"tool": "...", ...} when no fenced/XML blocks matched
+  // 1b. Bare top-level JSON {"tool": "...", ...} with balanced braces when no fenced/XML blocks matched
   if (calls.length === 0) {
-    const bareRegex = /\{\s*"tool"\s*:\s*"[^"]+"[\s\S]*?\}/g;
-    let bm;
-    while ((bm = bareRegex.exec(str)) !== null) {
+    for (const candidate of extractBalancedJsonObjects(str)) {
+      if (!/"tool"\s*:/.test(candidate)) continue;
       try {
-        const parsed = JSON.parse(bm[0]);
+        const parsed = JSON.parse(candidate);
         if (parsed && typeof parsed.tool === 'string') {
-          const call = normalizeParsedCall(parsed.tool, parsed.action, parsed.params);
+          const call = normalizeParsedCall(parsed.tool, parsed.action, parsed.params ?? parsed.arguments);
           if (call) calls.push(call);
         }
       } catch (_) { }

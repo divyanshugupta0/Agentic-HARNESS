@@ -354,8 +354,15 @@ async function expandElement(windowQuery, elementQuery, expand = true) {
 async function scrollWindow(windowQuery, direction = 'down', amount = 'page') {
   if (!windowQuery) throw new Error('Target windowQuery is required.');
   const dir = String(direction).toLowerCase();
-  const scrollAmount = String(amount).toLowerCase() === 'small' ? 'SmallIncrement' : 'LargeIncrement';
   if (!['up', 'down', 'left', 'right'].includes(dir)) throw new Error('direction must be up, down, left, or right.');
+  const numericSteps = Number.isFinite(Number(amount)) ? Math.max(1, Math.min(50, Math.round(Number(amount)))) : null;
+  const scrollAmount =
+    numericSteps !== null
+      ? 'SmallIncrement'
+      : String(amount).toLowerCase() === 'small'
+      ? 'SmallIncrement'
+      : 'LargeIncrement';
+  const repeatCount = numericSteps ?? (String(amount).toLowerCase() === 'large' ? 3 : 1);
   const decrement = scrollAmount.replace('Increment', 'Decrement');
   const horizontalAmount = dir === 'left' ? decrement : dir === 'right' ? scrollAmount : 'NoAmount';
   const verticalAmount = dir === 'up' ? decrement : dir === 'down' ? scrollAmount : 'NoAmount';
@@ -372,7 +379,9 @@ async function scrollWindow(windowQuery, direction = 'down', amount = 'page') {
         $pattern = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern);
         $canScroll = if ('${dir}' -in @('left', 'right')) { $pattern.Current.HorizontallyScrollable } else { $pattern.Current.VerticallyScrollable };
         if ($canScroll) {
-          $pattern.Scroll($horizontal, $vertical);
+          for ($s = 0; $s -lt ${repeatCount}; $s++) {
+            $pattern.Scroll($horizontal, $vertical);
+          }
           'SCROLLED'; exit 0;
         }
       } catch {}
@@ -381,7 +390,37 @@ async function scrollWindow(windowQuery, direction = 'down', amount = 'page') {
   `;
   const output = await runPowerShell(script);
   if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
-  return { success: output === 'SCROLLED', direction: dir, amount: scrollAmount, status: output };
+  return { success: output === 'SCROLLED', direction: dir, amount: numericSteps ?? scrollAmount, steps: repeatCount, status: output };
+}
+
+async function scrollPercent(windowQuery, verticalPercent = -1, horizontalPercent = -1) {
+  if (!windowQuery) throw new Error('Target windowQuery is required.');
+  const vPct = Number.isFinite(Number(verticalPercent)) ? Math.max(-1, Math.min(100, Number(verticalPercent))) : -1;
+  const hPct = Number.isFinite(Number(horizontalPercent)) ? Math.max(-1, Math.min(100, Number(horizontalPercent))) : -1;
+  const script = `
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes;
+    ${UIA_FIND_HELPERS}
+    $win = Find-GhostWindow ${psLiteral(windowQuery)};
+    if (-not $win) { 'WINDOW_NOT_FOUND'; exit 0; }
+    $elements = @($win) + @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition));
+    foreach ($element in $elements) {
+      try {
+        $pattern = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern);
+        $canV = $pattern.Current.VerticallyScrollable;
+        $canH = $pattern.Current.HorizontallyScrollable;
+        if ($canV -or $canH) {
+          $hArg = if ($canH -and ${hPct} -ge 0) { [double]${hPct} } else { [double]([System.Windows.Automation.ScrollPattern]::NoScroll) };
+          $vArg = if ($canV -and ${vPct} -ge 0) { [double]${vPct} } else { [double]([System.Windows.Automation.ScrollPattern]::NoScroll) };
+          $pattern.SetScrollPercent($hArg, $vArg);
+          'SCROLLED'; exit 0;
+        }
+      } catch {}
+    }
+    'NO_SCROLL_PATTERN';
+  `;
+  const output = await runPowerShell(script);
+  if (output === 'WINDOW_NOT_FOUND') throw new Error(`Window matching "${windowQuery}" not found.`);
+  return { success: output === 'SCROLLED', verticalPercent: vPct, horizontalPercent: hPct, status: output };
 }
 
 async function pressKeyBackground(windowQuery, key, elementQuery = '') {
@@ -867,6 +906,7 @@ module.exports = {
   selectElement,
   expandElement,
   scrollWindow,
+  scrollPercent,
   pressKeyBackground,
   sendTextBackground,
   captureWindow,

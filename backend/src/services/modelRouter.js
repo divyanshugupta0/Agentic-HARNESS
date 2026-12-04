@@ -531,6 +531,7 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
   let buffer = '';
   let rawBody = '';
   let fullContent = '';
+  const accumulatedToolCalls = new Map();
 
   const emit = (delta) => {
     if (!delta) return;
@@ -541,6 +542,32 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
   const emitThinking = (delta) => {
     if (!delta) return;
     if (onThinking) onThinking(delta);
+  };
+
+  const formatNativeToolCalls = (toolCallsList) => {
+    const blocks = [];
+    for (const tc of toolCallsList) {
+      const fnName = String(tc?.function?.name || tc?.name || '').trim();
+      if (!fnName) continue;
+      let parsedArgs = {};
+      try {
+        parsedArgs = typeof tc?.function?.arguments === 'string'
+          ? JSON.parse(tc.function.arguments || '{}')
+          : (tc?.function?.arguments || {});
+      } catch (_) {}
+      const [toolPart, actionPart] = fnName.includes('.') ? fnName.split('.') : [fnName, undefined];
+      const payload = {
+        tool: parsedArgs.tool || toolPart,
+        ...(parsedArgs.action || actionPart ? { action: parsedArgs.action || actionPart } : {}),
+        params: Array.isArray(parsedArgs.params)
+          ? parsedArgs.params
+          : parsedArgs && typeof parsedArgs === 'object' && Object.keys(parsedArgs).length > 0
+          ? [parsedArgs]
+          : []
+      };
+      blocks.push(`\`\`\`tool_call\n${JSON.stringify(payload)}\n\`\`\``);
+    }
+    return blocks.join('\n');
   };
 
   const processLine = (rawLine) => {
@@ -598,6 +625,15 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
         const choiceDelta = choice?.delta;
         if (choiceDelta?.reasoning_content) emitThinking(choiceDelta.reasoning_content);
         else if (choiceDelta?.reasoning) emitThinking(choiceDelta.reasoning);
+        if (Array.isArray(choiceDelta?.tool_calls)) {
+          for (const tc of choiceDelta.tool_calls) {
+            const idx = tc?.index ?? 0;
+            const prev = accumulatedToolCalls.get(idx) || { function: { name: '', arguments: '' } };
+            if (tc?.function?.name) prev.function.name += tc.function.name;
+            if (tc?.function?.arguments) prev.function.arguments += tc.function.arguments;
+            accumulatedToolCalls.set(idx, prev);
+          }
+        }
         if (choiceDelta?.content) {
           emit(
             Array.isArray(choiceDelta.content)
@@ -630,6 +666,11 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
 
   if (buffer.trim()) {
     processLine(buffer);
+  }
+
+  if (accumulatedToolCalls.size > 0 && !fullContent.includes('```tool_call')) {
+    const formatted = formatNativeToolCalls([...accumulatedToolCalls.values()]);
+    if (formatted) emit(fullContent ? `\n${formatted}` : formatted);
   }
 
   // Fallback for OpenAI-compatible / Cloudflare-tunneled servers that return a plain JSON body

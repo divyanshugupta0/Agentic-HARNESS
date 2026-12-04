@@ -135,7 +135,8 @@ const MOUSE_FLAGS = {
   RIGHT_UP: 0x10,
   MIDDLE_DOWN: 0x20,
   MIDDLE_UP: 0x40,
-  WHEEL: 0x0800
+  WHEEL: 0x0800,
+  HWHEEL: 0x01000
 };
 
 // --- MOUSE & CURSOR INTERACTIONS (LIKE HUMAN) ---
@@ -245,18 +246,47 @@ async function dragAndDrop(fromX, fromY, toX, toY, speed = 1) {
 }
 
 /**
- * Scroll mouse wheel
- * @param {'down'|'up'} [direction='down']
- * @param {number} [clicks=3]
+ * Scroll mouse wheel (vertical or horizontal), optionally at specific (x, y) coordinates.
+ * @param {'down'|'up'|'left'|'right'|Object} [direction='down']
+ * @param {number|'small'|'medium'|'page'|'large'} [amount=3]
+ * @param {number|null} [x=null]
+ * @param {number|null} [y=null]
  */
-async function scroll(direction = 'down', clicks = 3) {
-  const delta = direction === 'down' ? -clicks * 120 : clicks * 120;
+async function scroll(direction = 'down', amount = 3, x = null, y = null) {
+  let dir = direction;
+  let amt = amount;
+  let tx = x;
+  let ty = y;
+  if (direction && typeof direction === 'object' && !Array.isArray(direction)) {
+    dir = direction.direction || 'down';
+    amt = direction.amount ?? direction.clicks ?? 3;
+    tx = direction.x ?? x;
+    ty = direction.y ?? y;
+  }
+  const normDir = String(dir || 'down').toLowerCase();
+  const presetMap = { small: 1, medium: 4, page: 8, large: 12 };
+  const clicks = Math.max(
+    1,
+    Math.min(100, Number.isFinite(Number(amt)) ? Math.round(Number(amt)) : (presetMap[String(amt).toLowerCase()] || 3))
+  );
+  if (tx !== null && tx !== undefined && ty !== null && ty !== undefined) {
+    await moveMouseSmooth(tx, ty, 1);
+  }
+  const isHorizontal = normDir === 'left' || normDir === 'right';
+  const flag = isHorizontal ? MOUSE_FLAGS.HWHEEL : MOUSE_FLAGS.WHEEL;
+  const sign = normDir === 'down' || normDir === 'left' ? -1 : 1;
+  const delta = sign * clicks * 120;
   const script = `
     ${WIN32_OPERATOR_CORE}
-    [WinHumanCore]::mouse_event(${MOUSE_FLAGS.WHEEL}, 0, 0, [uint32]${delta}, 0);
+    $dw = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int](${delta})), 0);
+    [WinHumanCore]::mouse_event(${flag}, 0, 0, $dw, 0);
   `;
   await runPowerShell(script);
-  return { success: true, direction, clicks };
+  return { success: true, direction: normDir, clicks, x: tx, y: ty };
+}
+
+async function scrollAt(x, y, direction = 'down', amount = 3) {
+  return await scroll(direction, amount, x, y);
 }
 
 // --- KEYBOARD & SYSTEM HOTKEYS (LIKE HUMAN) ---
@@ -767,6 +797,7 @@ module.exports = {
   rightClick,
   dragAndDrop,
   scroll,
+  scrollAt,
   clickAndType,
 
   // Keyboard & Hotkeys
