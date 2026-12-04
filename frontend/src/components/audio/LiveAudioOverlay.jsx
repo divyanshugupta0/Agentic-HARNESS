@@ -68,6 +68,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   const finishCaptureRef = useRef(null);
   const selectedModelRef = useRef(selectedModel);
   const activeToolsRef = useRef(activeTools);
+  const pendingVoiceQuestionRef = useRef(null);
 
   useEffect(() => {
     activeToolsRef.current = activeTools;
@@ -627,6 +628,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     teardownWebAudio();
     isManualRecordingRef.current = false;
     setIsManualRecording(false);
+    if (pendingVoiceQuestionRef.current) {
+      try {
+        pendingVoiceQuestionRef.current.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+      } catch (_) {}
+      pendingVoiceQuestionRef.current = null;
+    }
     setIsActive(false);
     setDuplexState('IDLE');
     duplexStateRef.current = 'IDLE';
@@ -692,7 +699,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
   const handleBargeIn = async () => {
     try {
-      if (streamAbortRef.current) {
+      if (streamAbortRef.current && !pendingVoiceQuestionRef.current) {
         try { streamAbortRef.current.abort(); } catch (_) {}
         streamAbortRef.current = null;
       }
@@ -760,6 +767,41 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     if (!cleanText && target.provider.type !== 'gemini') {
       setCaption(`Voice audio requires a Google Gemini model (or SpeechRecognition support) for ${target.model.name}.`);
       setDuplexState('LISTENING');
+      return;
+    }
+
+    // If AI asked a question via questionTool and is waiting for voice answer, resolve it directly
+    if (pendingVoiceQuestionRef.current) {
+      let answerText = cleanText;
+      if (!answerText && audioPayload?.data && target.provider.type === 'gemini') {
+        try {
+          setDuplexState('THINKING');
+          setCaption('Transcribing your answer...');
+          const sttRes = await fetch(`${API_BASE_URL}/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider: {
+                type: target.provider.type,
+                baseURL: target.provider.baseURL,
+                apiKey: target.apiKey
+              },
+              model: target.model.id,
+              messages: [{ role: 'user', content: 'Transcribe the user audio verbatim as plain text. Output only the transcript.' }],
+              audio: audioPayload
+            })
+          });
+          const sttData = await sttRes.json().catch(() => ({}));
+          if (sttRes.ok && sttData?.success && sttData.content) {
+            answerText = sttData.content.trim();
+          }
+        } catch (_) {}
+      }
+      const pending = pendingVoiceQuestionRef.current;
+      pendingVoiceQuestionRef.current = null;
+      setUserTranscript(answerText || '(voice answer)');
+      setDuplexState('THINKING');
+      pending.resolve(answerText || 'yes');
       return;
     }
 
@@ -884,6 +926,69 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
         const results = [];
         for (const tc of calls) {
+          if (tc.tool === 'questionTool') {
+            const p = tc.params;
+            let rawQs = [];
+            if (tc.action === 'askMultiple') {
+              if (Array.isArray(p)) rawQs = Array.isArray(p[0]) ? p[0] : p;
+              else if (p && typeof p === 'object') rawQs = Array.isArray(p.questions) ? p.questions : [p];
+            } else if (Array.isArray(p)) {
+              rawQs = [
+                p[0] && typeof p[0] === 'object'
+                  ? p[0]
+                  : { question: p[0], type: p[1], options: p[2] }
+              ];
+            } else if (p && typeof p === 'object') {
+              rawQs = [p];
+            } else {
+              rawQs = [{ question: String(p || 'Please clarify.') }];
+            }
+
+            const qaLines = [];
+            for (const rawQ of rawQs) {
+              if (abortController.signal.aborted) break;
+              const qObj = typeof rawQ === 'string' ? { question: rawQ } : (rawQ || {});
+              const qText = qObj.question || qObj.prompt || qObj.label || 'Please clarify.';
+              const opts = Array.isArray(qObj.options)
+                ? qObj.options.map((o) => (typeof o === 'string' ? o : o.label || o.value || String(o)))
+                : [];
+              const optSuffix = opts.length > 0
+                ? ` Options: ${opts.join(', ')}.`
+                : qObj.type === 'confirm'
+                ? ' Please say yes or no.'
+                : '';
+              const spokenPrompt = `${qText}${optSuffix}`;
+
+              duplexStateRef.current = 'SPEAKING';
+              setDuplexState('SPEAKING');
+              setCaption(spokenPrompt);
+
+              const qTts = await api.send('liveAudio:speak', {
+                text: spokenPrompt,
+                options: { voice: voicePersona }
+              }).catch(() => null);
+              if (qTts?.audioBase64) {
+                await playNeuralSpeechBuffer(qTts.audioBase64, spokenPrompt, qTts.mimeType || 'audio/mp3');
+              } else {
+                speakWithBrowserFallback(spokenPrompt);
+              }
+
+              const spokenAnswer = await new Promise((resolve, reject) => {
+                if (abortController.signal.aborted) {
+                  reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+                  return;
+                }
+                pendingVoiceQuestionRef.current = { resolve, reject, question: qText };
+              });
+              qaLines.push(`- "${qText}" → ${JSON.stringify(spokenAnswer)}`);
+            }
+
+            results.push(
+              `[User Answer to questionTool]\n${qaLines.join('\n')}\nDo NOT repeat these questions; proceed directly with the task.`
+            );
+            continue;
+          }
+
           setCaption(`Running ${tc.tool}.${tc.action}...`);
           const toolRes = await api.send('tool:execute', tc).catch((e) => ({ success: false, error: e.message }));
           const summary = toolRes?.success
