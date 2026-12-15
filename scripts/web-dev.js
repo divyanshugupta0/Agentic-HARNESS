@@ -222,7 +222,17 @@ function startElectron(frontendUrl, backendPort) {
     const frontendServiceEnv = {
       ...process.env,
       VITE_AUTH_API_URL: process.env.VITE_AUTH_API_URL || backendEnv.VITE_AUTH_API_URL || `http://localhost:${backendPort}`,
-      VITE_USER_API_URL: process.env.VITE_USER_API_URL || backendEnv.VITE_USER_API_URL || `http://localhost:${backendPort}`
+      VITE_USER_API_URL: process.env.VITE_USER_API_URL || backendEnv.VITE_USER_API_URL || `http://localhost:${backendPort}`,
+      ...Object.fromEntries(
+        [
+          'VITE_FIREBASE_API_KEY',
+          'VITE_FIREBASE_AUTH_DOMAIN',
+          'VITE_FIREBASE_PROJECT_ID',
+          'VITE_FIREBASE_APP_ID',
+          'VITE_FIREBASE_STORAGE_BUCKET',
+          'VITE_FIREBASE_MESSAGING_SENDER_ID'
+        ].map((key) => [key, process.env[key] || backendEnv[key]]).filter(([, value]) => value)
+      )
     };
     startService(
       'Frontend',

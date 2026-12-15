@@ -108,6 +108,7 @@ The frontend selects an available port starting at 5173. The combined developmen
 ### 4. Build for Production
 
 ```bash
+python -m pip install -r agentic-harness/scripts/requirements-tts-build.txt
 npm run build
 ```
 

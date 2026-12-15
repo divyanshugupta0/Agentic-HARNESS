@@ -16,7 +16,7 @@ import { fileService } from '../../services/fileService';
 import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../../utils/toolLoop';
 import { LiquidOrbVisualizer } from './LiquidOrbVisualizer';
 
-const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
 const VOICE_OPTIONS = [
   { id: 'en-US-AriaNeural', name: 'Aria', desc: 'Warm & expressive' },
@@ -69,6 +69,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   const selectedModelRef = useRef(selectedModel);
   const activeToolsRef = useRef(activeTools);
   const pendingVoiceQuestionRef = useRef(null);
+  const speechGenRef = useRef(0);
+  const ttsFallbackTimerRef = useRef(null);
 
   useEffect(() => {
     activeToolsRef.current = activeTools;
@@ -220,18 +222,32 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   const transcribeBestAvailable = async (wavBase64) => {
     if (!wavBase64) return { success: false, text: '' };
     const configured = providerService.getConfiguredProviders();
+    const active = providerService.getActiveTarget(selectedModelRef.current);
+    const geminiProv = configured.find(
+      (p) => p.type === 'gemini' && p.status !== 'error' && providerService.getApiKey(p.id)
+    );
     const whisperProv = configured.find(
       (p) =>
         p.status !== 'error' &&
         providerService.getApiKey(p.id) &&
         (p.baseURL?.includes('groq.com') || p.baseURL?.includes('openai.com'))
     );
-    const geminiProv = configured.find(
-      (p) => p.type === 'gemini' && p.status !== 'error' && providerService.getApiKey(p.id)
-    );
-    const sttProv = whisperProv || geminiProv;
 
-    if (sttProv) {
+    const candidates = [];
+    if (geminiProv) {
+      const geminiModel =
+        active?.provider?.id === geminiProv.id && active?.model?.id
+          ? active.model.id
+          : geminiProv.models?.find((m) => /flash|pro/i.test(m.id))?.id ||
+            geminiProv.models?.[0]?.id ||
+            'gemini-2.5-flash';
+      candidates.push({ prov: geminiProv, model: geminiModel });
+    }
+    if (whisperProv) {
+      candidates.push({ prov: whisperProv, model: whisperProv.models?.[0]?.id });
+    }
+
+    for (const { prov, model } of candidates) {
       try {
         const res = await fetch(`${API_BASE_URL}/api/audio/transcribe-whisper`, {
           method: 'POST',
@@ -239,11 +255,11 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           body: JSON.stringify({
             wavBase64,
             provider: {
-              type: sttProv.type,
-              baseURL: sttProv.baseURL,
-              apiKey: providerService.getApiKey(sttProv.id)
+              type: prov.type,
+              baseURL: prov.baseURL,
+              apiKey: providerService.getApiKey(prov.id)
             },
-            model: sttProv.models?.[0]?.id
+            model
           })
         });
         const data = await res.json().catch(() => ({}));
@@ -422,8 +438,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           if (norm > bestNormCorr) bestNormCorr = norm;
         }
 
-        // Voiced human speech has strong harmonic periodicity (>= 0.34)
-        return bestNormCorr >= 0.34;
+        // Voiced human speech harmonic periodicity threshold (relaxed for softer / bilingual speech)
+        return bestNormCorr >= 0.24;
       };
 
       const finalizeUtterance = async (wasManual = false) => {
@@ -640,15 +656,24 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     setShowConfig(false);
   };
 
-  const speakWithBrowserFallback = (text) => {
+  const speakWithBrowserFallback = (text, gen = speechGenRef.current) => {
+    if (gen !== speechGenRef.current) return;
+    if (ttsFallbackTimerRef.current) {
+      clearTimeout(ttsFallbackTimerRef.current);
+      ttsFallbackTimerRef.current = null;
+    }
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       try {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         let done = false;
         const finish = () => {
-          if (done) return;
+          if (done || gen !== speechGenRef.current) return;
           done = true;
+          if (ttsFallbackTimerRef.current) {
+            clearTimeout(ttsFallbackTimerRef.current);
+            ttsFallbackTimerRef.current = null;
+          }
           duplexStateRef.current = 'LISTENING';
           setDuplexState('LISTENING');
         };
@@ -656,17 +681,19 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         utterance.onerror = finish;
         window.speechSynthesis.speak(utterance);
         // Safety fallback in case Chromium/Electron speechSynthesis stalls without firing onend
-        setTimeout(finish, Math.min(18000, Math.max(3000, text.length * 90)));
+        ttsFallbackTimerRef.current = setTimeout(finish, Math.min(18000, Math.max(3000, text.length * 90)));
         return;
       } catch (_) {}
     }
-    setTimeout(() => {
+    ttsFallbackTimerRef.current = setTimeout(() => {
+      if (gen !== speechGenRef.current) return;
       duplexStateRef.current = 'LISTENING';
       setDuplexState('LISTENING');
     }, 3000);
   };
 
-  const playNeuralSpeechBuffer = async (b64, fallbackText, mimeType = 'audio/mp3') => {
+  const playNeuralSpeechBuffer = async (b64, fallbackText, mimeType = 'audio/mp3', gen = speechGenRef.current) => {
+    if (gen !== speechGenRef.current) return;
     try {
       if (activeAudioElRef.current) {
         try {
@@ -682,23 +709,33 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
       audio.onended = () => {
         activeAudioElRef.current = null;
+        if (gen !== speechGenRef.current) return;
         duplexStateRef.current = 'LISTENING';
         setDuplexState('LISTENING');
       };
 
       audio.onerror = () => {
         activeAudioElRef.current = null;
-        speakWithBrowserFallback(fallbackText);
+        if (gen !== speechGenRef.current) return;
+        speakWithBrowserFallback(fallbackText, gen);
       };
 
+      if (gen !== speechGenRef.current) return;
       await audio.play();
     } catch (_) {
-      speakWithBrowserFallback(fallbackText);
+      if (gen === speechGenRef.current) {
+        speakWithBrowserFallback(fallbackText, gen);
+      }
     }
   };
 
   const handleBargeIn = async () => {
     try {
+      speechGenRef.current += 1;
+      if (ttsFallbackTimerRef.current) {
+        clearTimeout(ttsFallbackTimerRef.current);
+        ttsFallbackTimerRef.current = null;
+      }
       if (streamAbortRef.current && !pendingVoiceQuestionRef.current) {
         try { streamAbortRef.current.abort(); } catch (_) {}
         streamAbortRef.current = null;
@@ -712,13 +749,14 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         activeAudioElRef.current = null;
       }
 
-      await api.send('liveAudio:interrupt').catch(() => {});
-      setDuplexState('INTERRUPTED');
-      setCaption('Interrupted');
+      // Immediately switch to LISTENING so interrupting words are captured with zero 700ms blind spot
+      duplexStateRef.current = 'LISTENING';
+      setDuplexState('LISTENING');
+      setCaption('Interrupted — listening...');
+      api.send('liveAudio:interrupt').catch(() => {});
       setTimeout(() => {
-        setDuplexState('LISTENING');
-        setCaption('');
-      }, 700);
+        setCaption((prev) => (prev === 'Interrupted — listening...' ? '' : prev));
+      }, 900);
     } catch (err) {
       console.error('Barge in failed:', err);
     }
@@ -752,7 +790,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
                 apiKey: providerService.getApiKey(geminiProv.id)
               },
               model: geminiProv.models?.[0]?.id || 'gemini-2.0-flash',
-              messages: [{ role: 'user', content: 'Transcribe the user audio verbatim as plain text. Output only the transcript.' }],
+              messages: [{ role: 'user', content: 'Transcribe the user audio verbatim as plain text. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Output only the transcript.' }],
               audio: audioPayload
             })
           });
@@ -787,7 +825,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
                 apiKey: target.apiKey
               },
               model: target.model.id,
-              messages: [{ role: 'user', content: 'Transcribe the user audio verbatim as plain text. Output only the transcript.' }],
+              messages: [{ role: 'user', content: 'Transcribe the user audio verbatim as plain text. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Output only the transcript.' }],
               audio: audioPayload
             })
           });
@@ -821,8 +859,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     const activeProject = fileService.getProjectRoot();
     const baseToolPrompt = buildToolSystemPrompt(activeToolsRef.current || [], activeProject, userContent);
     const liveVoiceInstruction = isGeminiAudio
-      ? 'You are in Live Voice Mode. First output a single line starting with "You: " containing the exact verbatim transcription of the user audio, then on a new line output your concise spoken reply (or a ```tool_call block if an action is needed).'
-      : 'You are in Live Voice Mode. Keep spoken replies natural, concise, and direct.';
+      ? 'You are in Live Voice Mode. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). First output a single line starting with "You: " containing the exact verbatim transcription of the user audio in the language spoken, then on a new line output your concise spoken reply (or a ```tool_call block if an action is needed).'
+      : 'You are in Live Voice Mode. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Keep spoken replies natural, concise, and direct.';
     const loopMessages = [
       {
         role: 'system',
@@ -959,6 +997,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
                 : '';
               const spokenPrompt = `${qText}${optSuffix}`;
 
+              const qGen = ++speechGenRef.current;
               duplexStateRef.current = 'SPEAKING';
               setDuplexState('SPEAKING');
               setCaption(spokenPrompt);
@@ -967,10 +1006,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
                 text: spokenPrompt,
                 options: { voice: voicePersona }
               }).catch(() => null);
-              if (qTts?.audioBase64) {
-                await playNeuralSpeechBuffer(qTts.audioBase64, spokenPrompt, qTts.mimeType || 'audio/mp3');
-              } else {
-                speakWithBrowserFallback(spokenPrompt);
+              if (qGen === speechGenRef.current && !abortController.signal.aborted) {
+                if (qTts?.audioBase64) {
+                  await playNeuralSpeechBuffer(qTts.audioBase64, spokenPrompt, qTts.mimeType || 'audio/mp3', qGen);
+                } else {
+                  speakWithBrowserFallback(spokenPrompt, qGen);
+                }
               }
 
               const spokenAnswer = await new Promise((resolve, reject) => {
@@ -1011,6 +1052,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         .trim() || reply;
       historyRef.current = [...nextHistory, { role: 'assistant', content: reply }].slice(-10);
 
+      const myGen = ++speechGenRef.current;
       duplexStateRef.current = 'SPEAKING';
       setDuplexState('SPEAKING');
       setCaption(reply);
@@ -1020,10 +1062,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         options: { voice: voicePersona }
       }).catch(() => null);
 
+      if (myGen !== speechGenRef.current || abortController.signal.aborted) return;
+
       if (ttsRes?.audioBase64) {
-        await playNeuralSpeechBuffer(ttsRes.audioBase64, spokenText, ttsRes.mimeType || 'audio/mp3');
+        await playNeuralSpeechBuffer(ttsRes.audioBase64, spokenText, ttsRes.mimeType || 'audio/mp3', myGen);
       } else {
-        speakWithBrowserFallback(spokenText);
+        speakWithBrowserFallback(spokenText, myGen);
       }
     } catch (err) {
       if (err?.name === 'AbortError' || abortController.signal.aborted) return;

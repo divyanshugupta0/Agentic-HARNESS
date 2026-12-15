@@ -16,6 +16,8 @@
   ],
   "extraResources": [
     { "from": "build/icon.ico", "to": "anchor.ico" },
+    { "from": "build/tts", "to": "tts" },
+    { "from": "../backend/src/services/modelRouter.js", "to": "backend/modelRouter.js" },
     { "from": "../frontend/dist", "to": "frontend/dist" }
   ],
   "win": { "target": "nsis", "icon": "build/icon.ico" },

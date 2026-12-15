@@ -48,6 +48,8 @@ export async function initializeFirebasePersistence() {
   return auth;
 }
 
+export { isFirebaseConfigured };
+
 export function subscribeToFirebaseAuth(callback, onError) {
   const auth = requireFirebaseAuth();
   return auth.onIdTokenChanged(callback, onError);
@@ -179,7 +181,15 @@ export function getFirebaseAuthError(error, providerName) {
   }
   if (code === 'auth/popup-closed-by-user') return 'Sign-in was canceled before it finished.';
   if (code === 'auth/popup-blocked') return 'Your browser blocked the sign-in popup. Allow popups and try again.';
-  if (code === 'auth/unauthorized-domain') return 'This domain is not authorized in Firebase Authentication settings.';
+  if (code === 'auth/unauthorized-domain') {
+    if (window.api) {
+      return 'Add localhost to Firebase Console → Authentication → Settings → Authorized domains, save, then restart OpenAnchor.';
+    }
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+    return hostname
+      ? `Add ${hostname} to Firebase Console → Authentication → Settings → Authorized domains.`
+      : 'This domain is not authorized in Firebase Authentication settings.';
+  }
   if (code === 'auth/operation-not-allowed') return `${providerLabel} sign-in is not enabled in Firebase Console.`;
   if (code === 'auth/invalid-oauth-provider') return `${providerLabel} sign-in is not configured correctly in Firebase Console.`;
   if (code === 'auth/invalid-oauth-client-id') return `The ${providerLabel} OAuth client ID configured in Firebase Console is invalid.`;

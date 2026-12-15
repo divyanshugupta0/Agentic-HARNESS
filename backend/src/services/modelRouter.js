@@ -539,6 +539,30 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
     if (onChunk) onChunk(delta);
   };
 
+  const emitOpenRouterDelta = (value) => {
+    const text = typeof value === 'string' ? value : '';
+    if (!text) return;
+
+    // Some OpenRouter-compatible streams replay an identical delta or send a
+    // cumulative snapshot in the delta field. Normalize those to append-only text.
+    if (text.startsWith(fullContent)) {
+      const suffix = text.slice(fullContent.length);
+      if (suffix) emit(suffix);
+      return;
+    }
+    emit(text);
+  };
+
+  const emitOpenRouterSnapshot = (value) => {
+    const text = typeof value === 'string' ? value : '';
+    if (!text || fullContent.startsWith(text)) return;
+    if (text.startsWith(fullContent)) {
+      emit(text.slice(fullContent.length));
+      return;
+    }
+    emitOpenRouterDelta(text);
+  };
+
   const emitThinking = (delta) => {
     if (!delta) return;
     if (onThinking) onThinking(delta);
@@ -635,15 +659,19 @@ async function streamModelRequest({ provider, model, messages, onChunk, onThinki
           }
         }
         if (choiceDelta?.content) {
-          emit(
-            Array.isArray(choiceDelta.content)
-              ? choiceDelta.content.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('')
-              : choiceDelta.content
-          );
+          const content = Array.isArray(choiceDelta.content)
+            ? choiceDelta.content.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('')
+            : choiceDelta.content;
+          if (target.type === 'openrouter') emitOpenRouterDelta(content);
+          else emit(content);
         } else if (choice?.message?.content || choice?.text) {
-          emit(extractResponseContent(target.type, obj));
+          const content = extractResponseContent(target.type, obj);
+          if (target.type === 'openrouter') emitOpenRouterSnapshot(content);
+          else emit(content);
         } else if (obj.output_text || obj.generated_text || obj.response || obj.text) {
-          emit(extractResponseContent(target.type, obj));
+          const content = extractResponseContent(target.type, obj);
+          if (target.type === 'openrouter') emitOpenRouterSnapshot(content);
+          else emit(content);
         }
       }
     } catch (_) {}

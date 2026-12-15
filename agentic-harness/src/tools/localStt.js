@@ -4,11 +4,17 @@ const os = require('os');
 const path = require('path');
 
 const STT_MARKER = '__LOCAL_STT_JSON__';
+const WHISPER_SCRIPT = path.join(__dirname, 'audio', 'local_whisper_stt.py');
 
 let workerProc = null;
 let workerBuffer = '';
 let pendingResolve = null;
 let queue = Promise.resolve();
+
+let whisperProc = null;
+let whisperBuffer = '';
+let whisperPendingResolve = null;
+let whisperUnavailable = false;
 
 const PS_SCRIPT = `
 $ProgressPreference = 'SilentlyContinue'
@@ -158,10 +164,132 @@ function runWorkerOnFile(wavPath) {
   );
 }
 
+function resetWhisperWorker() {
+  if (whisperProc) {
+    try {
+      whisperProc.kill();
+    } catch (_) {}
+  }
+  whisperProc = null;
+  whisperBuffer = '';
+  if (whisperPendingResolve) {
+    const resolve = whisperPendingResolve;
+    whisperPendingResolve = null;
+    resolve({ ok: false, error: 'Whisper STT worker restarted' });
+  }
+}
+
+function ensureWhisperWorker() {
+  if (whisperUnavailable || !fs.existsSync(WHISPER_SCRIPT)) {
+    return Promise.reject(new Error('faster-whisper worker unavailable'));
+  }
+  if (whisperProc && !whisperProc.killed && whisperProc.exitCode === null) {
+    return Promise.resolve(whisperProc);
+  }
+
+  return new Promise((resolve, reject) => {
+    const pythonCmd = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    const proc = spawn(pythonCmd, ['-u', WHISPER_SCRIPT], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+
+    whisperProc = proc;
+    whisperBuffer = '';
+    let settled = false;
+
+    const startupTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resetWhisperWorker();
+        reject(new Error('Whisper STT worker startup timed out'));
+      }
+    }, 45000);
+
+    proc.stdout.on('data', (chunk) => {
+      whisperBuffer += chunk.toString('utf8');
+      const lines = whisperBuffer.split(/\r?\n/);
+      whisperBuffer = lines.pop() || '';
+      for (const raw of lines) {
+        const idx = raw.indexOf(STT_MARKER);
+        if (idx === -1) continue;
+        const jsonStr = raw.slice(idx + STT_MARKER.length).trim();
+        let parsed;
+        try {
+          parsed = JSON.parse(jsonStr);
+        } catch (_) {
+          continue;
+        }
+        if (parsed.ready === false && !settled) {
+          settled = true;
+          clearTimeout(startupTimer);
+          whisperUnavailable = true;
+          resetWhisperWorker();
+          reject(new Error(parsed.error || 'faster-whisper not installed'));
+          return;
+        }
+        if (parsed.ready && !settled) {
+          settled = true;
+          clearTimeout(startupTimer);
+          resolve(proc);
+          continue;
+        }
+        if (whisperPendingResolve) {
+          const cb = whisperPendingResolve;
+          whisperPendingResolve = null;
+          cb(parsed);
+        }
+      }
+    });
+
+    proc.on('error', (err) => {
+      clearTimeout(startupTimer);
+      whisperUnavailable = true;
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+      resetWhisperWorker();
+    });
+
+    proc.on('exit', () => {
+      clearTimeout(startupTimer);
+      if (!settled) {
+        settled = true;
+        reject(new Error('Whisper STT worker exited unexpectedly'));
+      }
+      resetWhisperWorker();
+    });
+  });
+}
+
+function runWhisperOnFile(wavPath) {
+  return ensureWhisperWorker().then(
+    (proc) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          if (whisperPendingResolve) {
+            whisperPendingResolve = null;
+          }
+          resetWhisperWorker();
+          resolve({ ok: false, error: 'Whisper speech recognition timed out' });
+        }, 20000);
+
+        whisperPendingResolve = (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        };
+
+        proc.stdin.write(`${wavPath}\n`);
+      })
+  );
+}
+
 /**
- * Transcribes a base64-encoded PCM WAV audio buffer locally using Windows System.Speech.
+ * Transcribes a base64-encoded PCM WAV audio buffer locally.
+ * Prefers faster-whisper (int8, bilingual Hindi+English) and falls back to Windows System.Speech.
  * @param {string} wavBase64
- * @returns {Promise<{success: boolean, text?: string, error?: string}>}
+ * @returns {Promise<{success: boolean, text?: string, engine?: string, error?: string}>}
  */
 function transcribeWavBase64(wavBase64) {
   if (!wavBase64 || typeof wavBase64 !== 'string') {
@@ -173,11 +301,19 @@ function transcribeWavBase64(wavBase64) {
     try {
       const buf = Buffer.from(wavBase64, 'base64');
       await fs.promises.writeFile(tmpPath, buf);
+      if (!whisperUnavailable) {
+        try {
+          const wRes = await runWhisperOnFile(tmpPath);
+          if (wRes?.ok) {
+            return { success: true, text: String(wRes.text || '').trim(), engine: 'faster-whisper-int8' };
+          }
+        } catch (_) {}
+      }
       const res = await runWorkerOnFile(tmpPath);
       if (!res?.ok) {
         return { success: false, error: res?.error || 'Local transcription failed' };
       }
-      return { success: true, text: String(res.text || '').trim() };
+      return { success: true, text: String(res.text || '').trim(), engine: 'windows-system-speech' };
     } catch (err) {
       return { success: false, error: err?.message || 'Local transcription error' };
     } finally {

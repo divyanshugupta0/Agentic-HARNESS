@@ -140,9 +140,17 @@ async function runToolTests() {
   // 7. Windows Human Operator (Full Human-Like Windows Access)
   console.log('\n[7] Testing Windows Human Operator (Computer Use)...');
   try {
-    const eye = await windowsOperator.seeScreen();
+    const screenPath = path.join(os.tmpdir(), `test_see_screen_${Date.now()}.jpg`);
+    const eye = await windowsOperator.seeScreen({ outputPath: screenPath, maxOcrWords: 20 });
     console.assert(fs.existsSync(eye.path), 'seeScreen file created');
-    console.log(`  ✓ seeScreen(): Visual perception frame captured (${eye.width}x${eye.height})`);
+    console.assert(Array.isArray(eye.ocrWords), 'seeScreen OCR word targets returned');
+    const firstOcrWord = eye.ocrWords[0];
+    if (firstOcrWord) {
+      console.assert(Number.isFinite(firstOcrWord.x) && Number.isFinite(firstOcrWord.y), 'OCR word has a pixel center');
+      console.assert(Number.isInteger(firstOcrWord.lineId), 'OCR word is linked to its source line');
+      console.assert(firstOcrWord.bounds.width > 0 && firstOcrWord.bounds.height > 0, 'OCR word has a usable bounding box');
+    }
+    console.log(`  ✓ seeScreen(): Captured ${eye.width}x${eye.height} with ${eye.ocrWordsCount} OCR word target(s)`);
     try { fs.unlinkSync(eye.path); } catch (_) { }
 
     const curWin = await windowsOperator.getActiveWindow();

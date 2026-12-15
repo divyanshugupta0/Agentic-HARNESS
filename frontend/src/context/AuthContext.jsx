@@ -1,8 +1,15 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { authService } from '../services/authService';
 import {
+  firebaseSignIn,
+  firebaseSignUp,
+  getFirebaseRedirectResult,
   firebaseLinkProviderWithPassword,
-  firebaseSocialSignIn
+  firebaseSocialSignIn,
+  firebaseSignOut,
+  initializeFirebasePersistence,
+  isFirebaseConfigured,
+  subscribeToFirebaseAuth
 } from '../firebase/auth';
 import { mapFirebaseUser } from '../utils/userProfile';
 
@@ -15,6 +22,50 @@ export function AuthProvider({ children }) {
   const [socialAuthMessage, setSocialAuthMessage] = useState('');
 
   useEffect(() => {
+    if (window.api && !isFirebaseConfigured) {
+      setSocialAuthMessage(
+        'Firebase is not configured. Add VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, ' +
+        'VITE_FIREBASE_PROJECT_ID, and VITE_FIREBASE_APP_ID to frontend/.env, then rebuild.'
+      );
+      return undefined;
+    }
+
+    if (isFirebaseConfigured) {
+      let unsubscribe = () => {};
+      let cancelled = false;
+      initializeFirebasePersistence()
+        .then(() => {
+          if (cancelled) return;
+          getFirebaseRedirectResult().catch((error) => {
+            console.error('Firebase redirect sign-in did not complete:', error);
+          });
+          unsubscribe = subscribeToFirebaseAuth((firebaseUser) => {
+            if (!firebaseUser) {
+              authService.clearCurrentUser();
+              setUser(authService.getCurrentUser());
+              return;
+            }
+            const provider = firebaseUser.providerData?.find((item) => item.providerId !== 'firebase')?.providerId;
+            const mappedUser = mapFirebaseUser(firebaseUser, undefined, provider);
+            authService.setCurrentUser(mappedUser);
+            setUser(mappedUser);
+            setIsAuthModalOpen(false);
+          }, (error) => {
+            console.error('Unable to restore the Firebase authentication session:', error);
+            authService.clearCurrentUser();
+            setUser(authService.getCurrentUser());
+          });
+        })
+        .catch((error) => {
+          console.error('Unable to initialize Firebase authentication:', error);
+          setSocialAuthMessage(error.message || 'Unable to initialize Firebase sign-in.');
+        });
+      return () => {
+        cancelled = true;
+        unsubscribe();
+      };
+    }
+
     const params = new URLSearchParams(window.location.search);
     const result = params.get('auth');
     if (result === 'error') {
@@ -63,6 +114,14 @@ export function AuthProvider({ children }) {
   }, []);
 
   const signIn = async (credentials) => {
+    if (isFirebaseConfigured || window.api) {
+      const { user: firebaseUser } = await firebaseSignIn(credentials.email, credentials.password);
+      const loggedInUser = mapFirebaseUser(firebaseUser, undefined, 'password');
+      authService.setCurrentUser(loggedInUser, credentials.rememberMe !== false);
+      setUser(loggedInUser);
+      setIsAuthModalOpen(false);
+      return loggedInUser;
+    }
     const loggedInUser = await authService.signIn(credentials);
     setUser({ ...loggedInUser });
     setIsAuthModalOpen(false);
@@ -70,6 +129,14 @@ export function AuthProvider({ children }) {
   };
 
   const signUp = async (data) => {
+    if (isFirebaseConfigured || window.api) {
+      const { user: firebaseUser } = await firebaseSignUp(data.name, data.email, data.password);
+      const newUser = mapFirebaseUser(firebaseUser, undefined, 'password');
+      authService.setCurrentUser(newUser);
+      setUser(newUser);
+      setIsAuthModalOpen(false);
+      return newUser;
+    }
     const newUser = await authService.signUp(data);
     setUser({ ...newUser });
     setIsAuthModalOpen(false);
@@ -77,7 +144,7 @@ export function AuthProvider({ children }) {
   };
 
   const startSocialSignIn = async (provider, passwordCredentials) => {
-    if (!window.api?.openSocialLogin) {
+    if (isFirebaseConfigured || window.api) {
       let credential;
       try {
         credential = await firebaseSocialSignIn(provider);
@@ -128,6 +195,12 @@ export function AuthProvider({ children }) {
   };
 
   const signOut = async () => {
+    if (isFirebaseConfigured || window.api) {
+      await firebaseSignOut();
+      authService.clearCurrentUser();
+      setUser(authService.getCurrentUser());
+      return;
+    }
     const guestUser = await authService.signOut();
     setUser({ ...guestUser });
   };

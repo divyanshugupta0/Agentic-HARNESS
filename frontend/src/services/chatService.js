@@ -10,7 +10,7 @@ import { liveSubAgentStore, executeLiveSubAgent, messageLiveSubAgent } from './m
 import { createDiagnostic, ERROR_CATEGORIES } from '../utils/diagnostics.js';
 import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../utils/toolLoop.js';
 
-const API_BASE_URL = (import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 const CHAT_STORAGE_KEY = 'agentic_harness_conversations';
 const ACTIVE_CONV_KEY = 'agentic_harness_active_conv';
 const SANDBOX_STORAGE_KEY = 'agentic_harness_sandbox_enabled';
@@ -1196,8 +1196,11 @@ class ChatService {
             }
           }
 
+          const isScreenPerception = toolCall.tool === 'windowsOperator' && toolCall.action === 'seeScreen';
           const sanitizedPayload = toolRes?.success
-            ? JSON.stringify(rawResult, (key, val) => {
+            ? isScreenPerception && typeof rawResult?.screenText === 'string'
+              ? rawResult.screenText
+              : JSON.stringify(rawResult, (key, val) => {
                 if (
                   typeof val === 'string' &&
                   val.length > 500 &&
@@ -1209,8 +1212,11 @@ class ChatService {
                 return val;
               })
             : `Error: ${toolRes?.error || 'Tool execution failed'}`;
-          const resultSummary = sanitizedPayload.length > 3500
-            ? `${sanitizedPayload.slice(0, 2500)}\n...[truncated]...\n${sanitizedPayload.slice(-800)}`
+          const maxSummaryChars = isScreenPerception ? 18000 : 3500;
+          const resultSummary = sanitizedPayload.length > maxSummaryChars
+            ? isScreenPerception
+              ? `${sanitizedPayload.slice(0, 15000)}\n...[screen details truncated]...\n${sanitizedPayload.slice(-2500)}`
+              : `${sanitizedPayload.slice(0, 2500)}\n...[truncated]...\n${sanitizedPayload.slice(-800)}`
             : sanitizedPayload;
 
           const nestedCount =

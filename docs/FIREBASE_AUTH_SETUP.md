@@ -16,6 +16,12 @@ For local testing, also add `localhost` under **Authentication → Settings →
 Authorized domains**. After changing Firebase provider settings, restart Vite
 so the frontend reloads the provider configuration.
 
+Packaged Electron builds serve the renderer from a loopback `http://localhost`
+origin so Firebase OAuth popups have an authorized web origin. Add `localhost`
+under **Firebase Console â†’ Authentication â†’ Settings â†’ Authorized domains**
+for the Firebase project used by the desktop build. The local port is selected
+at runtime; authorize the hostname `localhost` without a port.
+
 ## Local configuration
 
 Copy `frontend/.env.example` to `frontend/.env` and set the Firebase web app's

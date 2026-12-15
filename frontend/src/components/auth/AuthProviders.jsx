@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { getFirebaseAuthError } from '../../firebase/auth';
+import { isFirebaseConfigured } from '../../firebase/firebaseConfig';
 
 const providers = ['Google', 'Microsoft', 'GitHub', 'Facebook'];
 
@@ -24,7 +25,7 @@ export function AuthProviders({ passwordCredentials }) {
               setSocialAuthMessage('');
               try {
                 await startSocialSignIn(provider.toLowerCase(), passwordCredentials);
-                if (window.api?.openSocialLogin) {
+                if (!isFirebaseConfigured && window.api?.openSocialLogin) {
                   setMessage(`Continue ${provider} sign-in in your browser.`);
                 }
               } catch (error) {

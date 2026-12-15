@@ -13,9 +13,9 @@ const TOOL_CATALOG = {
   systemTool: 'systemTool: getSystemInfo(), getCpuInfo(), getMemoryInfo(), getDiskInfo(), getNetworkInfo()',
   searchTool: 'searchTool: webSearch(query)',
   webSearch: 'searchTool: webSearch(query)',
-  robot: 'robot: getScreenSize(), getMousePos(), moveMouse(x, y), mouseClick(button), mouseScroll(direction, amount?, x?, y?), typeString(text), keyTap(key), captureScreen(), getActiveWindow(), runSequence(steps)',
+  robot: 'robot: getScreenSize(), getMousePos(), moveMouse(x, y), moveMouseSmooth(x, y, speed?), mouseClick(button), mouseScroll(direction, amount?, x?, y?), typeString(text), keyTap(key), captureScreen(), getActiveWindow(), runSequence(steps)',
   ghost: 'ghost: listWindows(titleFilter?), inspectElements(windowQuery, maxDepth?), findElements(windowQuery, query, maxResults?), getElementText(windowQuery, elementQuery), waitForElement(windowQuery, elementQuery, timeoutMs?, pollMs?), clickElement(windowQuery, elementQuery), clickCoordinates(windowQuery, x, y), setText(windowQuery, elementQuery, text), selectElement(windowQuery, elementQuery), expandElement(windowQuery, elementQuery, expand?), scrollWindow(windowQuery, direction, amount?), scrollPercent(windowQuery, verticalPercent?, horizontalPercent?), pressKeyBackground(windowQuery, key, elementQuery?), sendTextBackground(windowQuery, text), captureWindow(windowQuery, outputPath?), focusWindow(windowQuery), actThenVerify(actFn, verifyFn, timeoutMs?)',
-  windowsOperator: 'windowsOperator: launchApp(name), pressHotkey(keys), seeScreen(), getActiveWindow(), click(x, y), scroll(direction, amount?, x?, y?), scrollAt(x, y, direction, amount?), type(text)',
+  windowsOperator: 'windowsOperator: launchApp(name), pressHotkey(keys), moveMouseSmooth(x, y, speed?), seeScreen(options?) — returns UIA control centers and OCR word targets with exact pixel coordinates/bounds (supports region:{x,y,width,height}, windowQuery, includeImage, maxOcrWords), seeScreenRegion(x, y, width, height, options?), getActiveWindow(), click(x, y), scroll(direction, amount?, x?, y?), scrollAt(x, y, direction, amount?), type(text)',
   playwright: 'playwright: navigate(url), click(selector), type(selector, text), screenshot(path), getContent()',
   browserUse: 'browserUse: runBrowserAgent(task), getInteractiveElements(), getAgentState()',
   stagehand: 'stagehand: act(instruction), extract(instruction), observe(instruction)',
@@ -63,7 +63,6 @@ const ACTION_TO_TOOL = {
   getScreenSize: 'robot',
   getMousePos: 'robot',
   moveMouse: 'robot',
-  moveMouseSmooth: 'robot',
   mouseClick: 'robot',
   dragMouse: 'robot',
   mouseScroll: 'robot',
@@ -79,7 +78,9 @@ const ACTION_TO_TOOL = {
   inspectElements: 'ghost',
   launchApp: 'windowsOperator',
   pressHotkey: 'windowsOperator',
-  seeScreen: 'windowsOperator'
+  seeScreen: 'windowsOperator',
+  seeScreenRegion: 'windowsOperator',
+  moveMouseSmooth: 'windowsOperator'
 };
 
 export function selectRelevantTools(userPrompt = '', activeToolIds = []) {
@@ -110,7 +111,10 @@ export function selectRelevantTools(userPrompt = '', activeToolIds = []) {
   }
   if (/\b(app|desktop|window|windows|screen|screenshot|mouse|cursor|click|button|buttons|press|type|hotkey|key|shortcut|whatsapp|spotify|notepad|vscode|chrome|edge|browser|youtube|play|song|music|video|open|launch|start|close|minimize|maximize|switch|focus|scroll|drag|move|os|pc|computer|gui|robot|ghost|ui|background)\b|separate mouse|independent mouse|without (?:disturbing|interrupting|taking over)|vs\s*code/i.test(text)) {
     addIfEnabled('ghost', 'shellTool');
-    if (/\b(foreground|active screen|current screen|physical mouse|visible desktop)\b|move my mouse|take control of (?:the )?desktop/i.test(text)) {
+    if (
+      /\b(foreground|active screen|current screen|physical mouse|visible desktop)\b|move my mouse|take control of (?:the )?desktop/i.test(text) ||
+      /\b(?:move|position|place|control)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:see|view|inspect|capture|read)\s+(?:the\s+)?(?:screen|desktop)\b|\b(?:screenshot|screen capture)\b|\b(?:seeScreen|moveMouseSmooth)\b/i.test(text)
+    ) {
       addIfEnabled('windowsOperator', 'robot');
     }
   }
@@ -160,7 +164,7 @@ export function buildToolSystemPrompt(activeToolIds = [], projectRoot = null, us
 
   if (hasDesktopUi) {
     lines.push(
-      'Desktop control default: use Ghost background mode so the user can keep using the active screen and physical mouse. Discover controls with findElements/inspectElements, read non-password controls with getElementText, use waitForElement before asynchronous UI changes, and prefer clickElement, setText, selectElement, or expandElement over coordinates. scrollWindow and pressKeyBackground target the chosen window without moving the physical pointer; background key messages are best-effort and some apps ignore them. A visible, click-through AI cursor is only a visual indicator, marks the target when unobscured, and hides at task completion. Do not use robot or windowsOperator unless the user explicitly asks for foreground desktop control. If Ghost cannot perform the requested action, report the limitation instead of switching to foreground control.'
+      'Desktop control default: use Ghost background mode so the user can keep using the active screen and physical mouse. Discover controls with findElements/inspectElements, read non-password controls with getElementText, use waitForElement before asynchronous UI changes, and prefer clickElement, setText, selectElement, or expandElement over coordinates. scrollWindow and pressKeyBackground target the chosen window without moving the physical pointer; background key messages are best-effort and some apps ignore them. A visible, click-through AI cursor is only a visual indicator, marks the target when unobscured, and hides at task completion. Use robot/windowsOperator when the user explicitly asks to move the visible cursor or inspect the full screen with seeScreen. For seeScreen results, prefer UIA control centers; otherwise click the exact OCR word target coordinates (not the center of an entire text line). Coordinates are absolute desktop pixels. Use seeScreen({includeImage:true}) when visual context is needed. If Ghost cannot perform the requested action, report the limitation instead of switching to foreground control.'
     );
   }
 

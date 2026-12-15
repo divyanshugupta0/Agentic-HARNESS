@@ -132,11 +132,12 @@ router.post('/audio/transcribe-whisper', async (req, res) => {
     if (type === 'gemini') {
       const result = await routeModelRequest({
         provider,
-        model: model || 'gemini-2.0-flash',
+        model: model || 'gemini-2.5-flash',
         messages: [
           {
             role: 'user',
-            content: 'Transcribe the exact spoken words in this audio verbatim as plain text. Output ONLY the transcript words, no quotes or commentary. If there is no speech, output nothing.'
+            content:
+              'Transcribe the exact spoken words in this audio verbatim as plain text. The speaker may speak English, Hindi, or mixed Hindi-English (Hinglish). Output ONLY the transcript words in the exact language spoken, with no quotes or commentary. If there is no speech or only background noise, output nothing.'
           }
         ],
         audio: { mimeType: 'audio/wav', data: wavBase64 }
@@ -152,7 +153,8 @@ router.post('/audio/transcribe-whisper', async (req, res) => {
     const form = new FormData();
     form.append('file', new Blob([wavBytes], { type: 'audio/wav' }), 'speech.wav');
     form.append('model', baseURL.includes('groq.com') ? 'whisper-large-v3-turbo' : 'whisper-1');
-    form.append('language', 'en');
+    // Omit fixed `language` so Whisper auto-detects English, Hindi, and mixed Hinglish naturally.
+    form.append('prompt', 'Transcribe accurately in English, Hindi, or mixed Hindi-English (Hinglish) as spoken.');
     form.append('response_format', 'json');
 
     const upstreamRes = await fetch(`${baseURL}/audio/transcriptions`, {

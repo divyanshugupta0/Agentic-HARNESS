@@ -1,5 +1,5 @@
 // IPC handlers for main process
-const { ipcMain, session, shell, dialog, BrowserWindow, nativeTheme, clipboard } = require('electron');
+const { app, ipcMain, session, shell, dialog, BrowserWindow, nativeTheme, clipboard } = require('electron');
 const { showPipWindow, hidePipWindow, updatePipState, togglePipCompact, setPipOpacity } = require('./pipWindow');
 const {
   createTerminalSession,
@@ -39,6 +39,20 @@ const {
 let activeRun = null;
 
 function registerHandlers() {
+  const modelRouterPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'backend', 'modelRouter.js')
+    : path.resolve(__dirname, '../../../backend/src/services/modelRouter.js');
+  const { fetchProviderModels } = require(modelRouterPath);
+
+  ipcMain.handle('providers:fetch-models', async (_event, provider) => {
+    try {
+      const models = await fetchProviderModels({ provider });
+      return { success: true, models };
+    } catch (error) {
+      return { success: false, error: error?.message || 'Failed to fetch provider models' };
+    }
+  });
+
   const authApiUrl = process.env.AUTH_API_URL || process.env.VITE_AUTH_API_URL || 'http://localhost:3001';
   const authFetch = session.defaultSession.fetch.bind(session.defaultSession);
   const requireAuthenticatedSession = createAuthenticatedSessionVerifier({

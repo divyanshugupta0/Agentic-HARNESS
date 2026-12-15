@@ -421,6 +421,25 @@ class ProviderService {
 
     const apiKey = this.getApiKey(provider.id);
     try {
+      if (window.api?.fetchProviderModels) {
+        const result = await window.api.fetchProviderModels({
+          type: provider.type,
+          name: provider.name,
+          baseURL: provider.baseURL,
+          apiKey
+        });
+        if (!result?.success) {
+          return {
+            success: false,
+            error: result?.error || 'Failed to fetch provider models',
+            models: provider.models || []
+          };
+        }
+        const liveModels = Array.isArray(result.models) ? result.models : [];
+        this.applySyncedModels(provider.id, liveModels);
+        return { success: true, models: liveModels };
+      }
+
       const response = await fetch(`${API_BASE_URL}/api/models`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

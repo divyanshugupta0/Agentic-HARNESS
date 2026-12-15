@@ -9,6 +9,7 @@
 
 const EventEmitter = require('events');
 const { spawn, execSync } = require('child_process');
+const fs = require('fs');
 
 /**
  * Detect hardware acceleration availability.
@@ -52,26 +53,31 @@ class KyutaiPocketTTSEngine {
 
   async synthesize(text, voiceOptions = {}) {
     const voice = voiceOptions.voice || this.defaultVoice;
+    const bundledSynthPath = process.resourcesPath
+      ? path.join(
+        process.resourcesPath,
+        'tts',
+        process.platform === 'win32' ? 'synthesize_neural.exe' : 'synthesize_neural'
+      )
+      : null;
+    const useBundledSynth = bundledSynthPath && fs.existsSync(bundledSynthPath);
     const scriptPath = path.join(__dirname, 'synthesize_neural.py');
 
     return new Promise((resolve) => {
-      let audioBase64 = null;
+      let stdout = '';
       let errorOutput = '';
 
-      const pyProcess = spawn('python', [
-        scriptPath,
+      const synthArgs = [
+        ...(useBundledSynth ? [] : [scriptPath]),
         '--text', text,
         '--voice', voice,
         '--base64'
-      ]);
+      ];
+      const pythonCommand = process.platform === 'win32' ? 'python' : 'python3';
+      const pyProcess = spawn(useBundledSynth ? bundledSynthPath : pythonCommand, synthArgs, { windowsHide: true });
 
       pyProcess.stdout.on('data', (data) => {
-        const str = data.toString();
-        if (str.startsWith('BASE64:')) {
-          audioBase64 = str.slice(7).trim();
-        } else if (audioBase64) {
-          audioBase64 += str.trim();
-        }
+        stdout += data.toString();
       });
 
       pyProcess.stderr.on('data', (data) => {
@@ -79,6 +85,7 @@ class KyutaiPocketTTSEngine {
       });
 
       pyProcess.on('close', (code) => {
+        const audioBase64 = stdout.match(/BASE64:([A-Za-z0-9+/=\r\n]+)/)?.[1]?.replace(/\s/g, '') || null;
         if (code === 0 && audioBase64) {
           resolve({
             success: true,
@@ -94,7 +101,6 @@ class KyutaiPocketTTSEngine {
           // Graceful fallback to Windows System.Speech WAV synthesis (playable in renderer with barge-in & onended)
           console.warn('[Kyutai Pocket TTS] Python synthesizer warning, falling back to Windows System.Speech WAV:', errorOutput);
           const os = require('os');
-          const fs = require('fs');
           const wavPath = path.join(os.tmpdir(), `agy-tts-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.wav`);
           const b64Text = Buffer.from(String(text || ''), 'utf8').toString('base64');
           const rate = Number.isFinite(Number(voiceOptions.rate)) ? Math.max(-10, Math.min(10, Number(voiceOptions.rate))) : 1;
