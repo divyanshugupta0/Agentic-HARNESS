@@ -1,11 +1,11 @@
 // Electron main process entry point
-const { app, BrowserWindow, Menu, session, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, session, ipcMain, globalShortcut } = require('electron');
 const http = require('node:http');
 const path = require('path');
 const fs = require('fs');
 const { registerHandlers } = require('./ipcHandlers');
-const { showPipWindow, hidePipWindow, isAgentRunning } = require('./pipWindow');
-const { transcribeWavBase64 } = require('../tools/localStt');
+const { showPipWindow, hidePipWindow, closePipWindow, isAgentRunning } = require('./pipWindow');
+const { closeOrbWindow } = require('./orbWindow');
 
 let mainWindow;
 let rendererServer;
@@ -80,20 +80,21 @@ async function startPackagedRenderer(distDir) {
           response.end();
           return;
         }
-        if (pathname === '/api/audio/transcribe-local') {
-          const result = await transcribeWavBase64(body?.wavBase64);
-          response.writeHead(result?.success ? 200 : 400, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
-          return;
-        }
         if (pathname === '/api/audio/transcribe-whisper') {
-          const { wavBase64, provider, model } = body || {};
+          const { wavBase64, provider, model, language } = body || {};
           if (!wavBase64) {
             response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: false, error: 'Missing WAV audio data' }));
             return;
           }
           const pType = String(provider?.type || '').toLowerCase();
           const apiKey = String(provider?.apiKey || '').trim();
-          const baseURL = String(provider?.baseURL || '').replace(/\/$/, '');
+          const defaultBase =
+            pType === 'groq'
+              ? 'https://api.groq.com/openai/v1'
+              : pType === 'openai'
+                ? 'https://api.openai.com/v1'
+                : '';
+          const baseURL = String(provider?.baseURL || defaultBase).replace(/\/$/, '');
 
           if (pType === 'gemini') {
             const result = await routeModelRequest({
@@ -103,7 +104,7 @@ async function startPackagedRenderer(distDir) {
                 {
                   role: 'user',
                   content:
-                    'Transcribe the exact spoken words in this audio verbatim as plain text. The speaker may speak English, Hindi, or mixed Hindi-English (Hinglish). Output ONLY the transcript words in the exact language spoken, with no quotes or commentary. If there is no speech or only background noise, output nothing.'
+                    `Transcribe the attached audio verbatim. The speaker may use ${language && language !== 'auto' ? language : 'English, Hindi, or mixed Hindi-English (Hinglish)'}. Preserve the original language and script as spoken; do not translate, summarize, or add words. Keep names, numbers, and short command phrases faithful to the audio. If a word is unclear, omit only that word instead of guessing. Return only the transcript, with no labels or commentary. If there is no intelligible speech, return an empty response.`
                 }
               ],
               audio: { mimeType: 'audio/wav', data: wavBase64 }
@@ -128,7 +129,10 @@ async function startPackagedRenderer(distDir) {
           const form = new FormData();
           form.append('file', new Blob([wavBytes], { type: 'audio/wav' }), 'speech.wav');
           form.append('model', baseURL.includes('groq.com') ? 'whisper-large-v3-turbo' : 'whisper-1');
-          form.append('prompt', 'Transcribe accurately in English, Hindi, or mixed Hindi-English (Hinglish) as spoken.');
+          if (language && language !== 'auto') {
+            form.append('language', String(language));
+          }
+          form.append('temperature', '0');
           form.append('response_format', 'json');
 
           const upstreamRes = await fetch(`${baseURL}/audio/transcriptions`, {
@@ -185,10 +189,45 @@ async function startPackagedRenderer(distDir) {
     }).pipe(response);
   });
 
-  await new Promise((resolve, reject) => {
-    rendererServer.once('error', reject);
-    rendererServer.listen(0, 'localhost', resolve);
+  const portFile = path.join(app.getPath('userData'), 'renderer-port.json');
+  let savedPort = null;
+  try {
+    const parsedPort = JSON.parse(fs.readFileSync(portFile, 'utf8'))?.port;
+    if (Number.isInteger(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535) {
+      savedPort = parsedPort;
+    }
+  } catch (_) { }
+
+  const listenOn = (port) => new Promise((resolve, reject) => {
+    const onError = (error) => {
+      rendererServer.removeListener('listening', onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      rendererServer.removeListener('error', onError);
+      resolve();
+    };
+    rendererServer.once('error', onError);
+    rendererServer.once('listening', onListening);
+    rendererServer.listen(port, 'localhost');
   });
+
+  if (savedPort !== null) {
+    try {
+      await listenOn(savedPort);
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
+    }
+  }
+  if (!rendererServer.listening) {
+    await listenOn(0);
+    try {
+      fs.mkdirSync(path.dirname(portFile), { recursive: true });
+      fs.writeFileSync(portFile, JSON.stringify({ port: rendererServer.address().port }), 'utf8');
+    } catch (error) {
+      console.warn('Unable to persist the renderer port:', error.message);
+    }
+  }
   const address = rendererServer.address();
   packagedRendererUrl = `http://localhost:${address.port}`;
   return packagedRendererUrl;
@@ -252,6 +291,12 @@ function createWindow() {
     }
   });
   mainWindow.maximize();
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
 
   // Explicitly remove menu from the window instance
   mainWindow.removeMenu();
@@ -282,6 +327,29 @@ function createWindow() {
   });
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(ALLOWED_PERMISSIONS.has(permission));
+  });
+
+  // Allow OAuth / Firebase sign-in popups to open cleanly in Electron
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (['http:', 'https:'].includes(parsed.protocol)) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 520,
+            height: 680,
+            parent: mainWindow,
+            autoHideMenuBar: true,
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false
+            }
+          }
+        };
+      }
+    } catch (_) { }
+    return { action: 'deny' };
   });
 
   // Resolve frontend build path: development workspace, packaged resources, or fallback.
@@ -316,7 +384,9 @@ function createWindow() {
     hidePipWindow();
   });
   mainWindow.on('closed', () => {
-    hidePipWindow();
+    mainWindow = null;
+    closePipWindow();
+    closeOrbWindow();
   });
 }
 
@@ -325,8 +395,12 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createWindow();
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
       mainWindow.focus();
     }
   });
@@ -341,8 +415,26 @@ if (!gotSingleInstanceLock) {
     });
     registerHandlers();
     createWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    const wakeHandler = () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('orb:wake');
+      }
+    };
+    try {
+      if (!globalShortcut.register('Alt+Space', wakeHandler)) {
+        globalShortcut.register('CommandOrControl+Shift+O', wakeHandler);
+      }
+    } catch (_) { }
   });
 }
+
+app.on('will-quit', () => {
+  try { globalShortcut.unregisterAll(); } catch (_) { }
+});
 
 app.on('before-quit', () => {
   if (rendererServer) rendererServer.close();

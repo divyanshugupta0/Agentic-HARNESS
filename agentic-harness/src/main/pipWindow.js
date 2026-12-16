@@ -12,7 +12,8 @@ let lastState = {
   steps: [],
   tokens: 0,
   hasQuestion: false,
-  questionPrompt: ''
+  questionPrompt: '',
+  audioModeActive: false
 };
 
 function createPipWindow() {
@@ -47,7 +48,7 @@ function createPipWindow() {
   // Exclude PiP window from Windows screen capture (seeScreen / captureScreen)
   try {
     pipWindow.setContentProtection(true);
-  } catch (_) {}
+  } catch (_) { }
 
   pipWindow.loadFile(path.join(__dirname, '../renderer/pip.html'));
   pipWindow.webContents.once('did-finish-load', () => {
@@ -64,6 +65,7 @@ function createPipWindow() {
 }
 
 function showPipWindow() {
+  if (lastState.audioModeActive) return;
   const win = createPipWindow();
   if (!win.isVisible()) {
     win.showInactive();
@@ -81,13 +83,16 @@ function hidePipWindow() {
 
 function updatePipState(state) {
   lastState = { ...lastState, ...state };
+  if (lastState.audioModeActive) {
+    hidePipWindow();
+  }
   if (pipWindow && !pipWindow.isDestroyed() && !pipWindow.webContents.isLoading()) {
     pipWindow.webContents.send('pip:state', lastState);
   }
 }
 
 function isAgentRunning() {
-  return Boolean(lastState.running);
+  return Boolean(lastState.running) && !lastState.audioModeActive;
 }
 
 function togglePipCompact() {
@@ -109,9 +114,17 @@ function setPipOpacity(opacity) {
   pipWindow.setOpacity(clamped);
 }
 
+function closePipWindow() {
+  if (pipWindow && !pipWindow.isDestroyed()) {
+    pipWindow.close();
+  }
+  pipWindow = null;
+}
+
 module.exports = {
   showPipWindow,
   hidePipWindow,
+  closePipWindow,
   updatePipState,
   isAgentRunning,
   togglePipCompact,

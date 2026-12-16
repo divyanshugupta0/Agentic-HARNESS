@@ -4,7 +4,7 @@
  * window management, and system automation on Windows (with native fallback).
  */
 
-const { exec, execSync, spawn } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -123,16 +123,29 @@ function runPowerShell(script) {
   return run;
 }
 
-function runPowerShellSync(script) {
+function runPowerShellIsolated(script, timeoutMs = 5000) {
   if (!isWindows) {
-    throw new Error('Native desktop automation driver currently requires Windows OS.');
+    return Promise.reject(new Error('Native desktop automation driver currently requires Windows OS.'));
   }
-  const result = execSync(`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "${script.replace(/"/g, '\\"')}"`, {
-    encoding: 'utf8',
-    windowsHide: true,
-    maxBuffer: 10 * 1024 * 1024
+  const encodedScript = Buffer.from(script, 'utf16le').toString('base64');
+  return new Promise((resolve, reject) => {
+    execFile('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodedScript
+    ], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024
+    }, (error, stdout, stderr) => {
+      if (error) {
+        reject(new Error(error.killed
+          ? `PowerShell operation timed out after ${timeoutMs} ms.`
+          : stderr?.trim() || error.message));
+        return;
+      }
+      resolve(String(stdout || '').trim());
+    });
   });
-  return result.trim();
 }
 
 // Win32 Mouse event flags
@@ -246,12 +259,13 @@ async function moveMouseSmooth(targetX, targetY, speed = 1) {
     return { success: true, x: targetX, y: targetY };
   }
 
-  const start = await getMousePos();
   const steps = Math.max(10, Math.floor(30 / (speed || 1)));
 
   const script = `
+    Add-Type -AssemblyName System.Windows.Forms;
     ${USER32_TYPE_DEFINITION}
-    $startX = ${start.x}; $startY = ${start.y};
+    $start = [System.Windows.Forms.Cursor]::Position;
+    $startX = $start.X; $startY = $start.Y;
     $endX = ${Math.round(targetX)}; $endY = ${Math.round(targetY)};
     $steps = ${steps};
     for ($i = 1; $i -le $steps; $i++) {
@@ -261,7 +275,7 @@ async function moveMouseSmooth(targetX, targetY, speed = 1) {
       Start-Sleep -Milliseconds 8;
     }
   `;
-  await runPowerShell(script);
+  await runPowerShellIsolated(script, 5000);
   return { success: true, x: targetX, y: targetY };
 }
 
@@ -535,7 +549,7 @@ async function getActiveWindow() {
     [Win32Robot]::GetWindowText($h, $sb, 256) | Out-Null;
     Write-Output "$h|$($sb.ToString())";
   `;
-  const output = await runPowerShell(script);
+  const output = await runPowerShellIsolated(script);
   const [h, ...titleParts] = output.split('|');
   return {
     handle: h?.trim() || '0',
@@ -832,6 +846,7 @@ module.exports = {
   // Driver metadata
   driver: nativeRobot ? 'native-robotjs' : 'windows-powershell-win32',
   isNative: !!nativeRobot,
-  runPowerShell
+  runPowerShell,
+  runPowerShellIsolated
 };
 

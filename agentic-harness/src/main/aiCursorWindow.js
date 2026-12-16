@@ -3,6 +3,8 @@ const path = require('node:path');
 const ghost = require('../tools/windowsControl/ghost');
 
 let cursorWindow = null;
+let moveTimer = null;
+let moveGeneration = 0;
 
 function ensureCursorWindow() {
   if (cursorWindow && !cursorWindow.isDestroyed()) return cursorWindow;
@@ -39,7 +41,6 @@ function getArgs(params) {
 }
 
 async function showAiCursorForGhostAction(action, params) {
-  hideAiCursor();
   const args = getArgs(params);
   let windowQuery = '';
   let elementQuery = '';
@@ -100,12 +101,49 @@ async function showAiCursorForGhostAction(action, params) {
   const x = Math.max(targetTopLeft.x, Math.min(dipPoint.x, targetBottomRight.x - 46));
   const y = Math.max(targetTopLeft.y, Math.min(dipPoint.y, targetBottomRight.y - 54));
   const overlay = ensureCursorWindow();
-  overlay.setBounds({ x: Math.round(x), y: Math.round(y), width: 46, height: 54 });
+  const target = { x: Math.round(x), y: Math.round(y) };
+  const generation = ++moveGeneration;
+  if (moveTimer) {
+    clearInterval(moveTimer);
+    moveTimer = null;
+  }
+
+  if (!overlay.isVisible()) {
+    overlay.setBounds({ ...target, width: 46, height: 54 });
+  } else {
+    const [startX, startY] = overlay.getPosition();
+    const distance = Math.hypot(target.x - startX, target.y - startY);
+    const duration = Math.min(700, Math.max(180, distance * 0.55));
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      if (generation !== moveGeneration || overlay.isDestroyed()) {
+        clearInterval(timer);
+        if (moveTimer === timer) moveTimer = null;
+        return;
+      }
+      const progress = Math.min(1, (Date.now() - startedAt) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      overlay.setPosition(
+        Math.round(startX + (target.x - startX) * eased),
+        Math.round(startY + (target.y - startY) * eased)
+      );
+      if (progress >= 1) {
+        clearInterval(timer);
+        if (moveTimer === timer) moveTimer = null;
+      }
+    }, 16);
+    moveTimer = timer;
+  }
   if (!overlay.isVisible()) overlay.showInactive();
   return true;
 }
 
 function hideAiCursor() {
+  moveGeneration += 1;
+  if (moveTimer) {
+    clearInterval(moveTimer);
+    moveTimer = null;
+  }
   if (cursorWindow && !cursorWindow.isDestroyed()) cursorWindow.hide();
 }
 

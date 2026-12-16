@@ -1,12 +1,11 @@
 /**
  * Agentic Harness - File System Tool
- * Comprehensive sandboxed filesystem operations with safety checks.
+ * Filesystem operations for local paths.
  */
 
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
-const { validateFilePath } = require('../../Guardrails/guardrails');
 
 function pickPath(arg) {
   if (arg && typeof arg === 'object' && !Array.isArray(arg)) {
@@ -38,7 +37,6 @@ async function fileExists(targetPath) {
 async function readFile(filePathOrObj, encoding = 'utf-8') {
   const filePath = pickPath(filePathOrObj);
   const enc = filePathOrObj && typeof filePathOrObj === 'object' && filePathOrObj.encoding ? filePathOrObj.encoding : encoding;
-  validateFilePath(filePath, null, { throwOnError: true });
   return await fs.readFile(filePath, enc);
 }
 
@@ -54,7 +52,6 @@ async function writeFile(filePathOrObj, content, encoding = 'utf-8') {
   const filePath = pickPath(filePathOrObj);
   const body = isObj && filePathOrObj.content !== undefined ? filePathOrObj.content : content;
   const enc = isObj && filePathOrObj.encoding ? filePathOrObj.encoding : encoding;
-  validateFilePath(filePath, null, { throwOnError: true });
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(filePath, body, enc);
@@ -72,7 +69,6 @@ async function appendFile(filePathOrObj, content) {
   const isObj = filePathOrObj && typeof filePathOrObj === 'object' && !Array.isArray(filePathOrObj);
   const filePath = pickPath(filePathOrObj);
   const body = isObj && filePathOrObj.content !== undefined ? filePathOrObj.content : content;
-  validateFilePath(filePath, null, { throwOnError: true });
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
   await fs.appendFile(filePath, body, 'utf-8');
@@ -85,7 +81,6 @@ async function appendFile(filePathOrObj, content) {
  * @returns {Promise<{ success: boolean }>}
  */
 async function deleteFile(filePath) {
-  validateFilePath(filePath, null, { throwOnError: true });
   await fs.unlink(filePath);
   return { success: true };
 }
@@ -96,7 +91,6 @@ async function deleteFile(filePath) {
  * @returns {Promise<{ success: boolean, path: string }>}
  */
 async function createDirectory(dirPath) {
-  validateFilePath(dirPath, null, { throwOnError: true });
   await fs.mkdir(dirPath, { recursive: true });
   return { success: true, path: path.resolve(dirPath) };
 }
@@ -108,7 +102,6 @@ async function createDirectory(dirPath) {
  * @returns {Promise<{ success: boolean }>}
  */
 async function deleteDirectory(dirPath, recursive = true) {
-  validateFilePath(dirPath, null, { throwOnError: true });
   await fs.rm(dirPath, { recursive, force: true });
   return { success: true };
 }
@@ -123,7 +116,6 @@ async function listDirectory(dirPathOrObj = '.', options = {}) {
   const isObj = dirPathOrObj && typeof dirPathOrObj === 'object' && !Array.isArray(dirPathOrObj);
   const dirPath = pickPath(dirPathOrObj) || '.';
   const opts = isObj ? { ...dirPathOrObj, ...(options || {}) } : (options || {});
-  validateFilePath(dirPath, null, { throwOnError: true });
   const resolved = path.resolve(dirPath);
   const entries = await fs.readdir(resolved, { withFileTypes: true });
 
@@ -166,7 +158,6 @@ async function listDirectory(dirPathOrObj = '.', options = {}) {
  * @returns {Promise<Object>}
  */
 async function getFileStats(targetPath) {
-  validateFilePath(targetPath, null, { throwOnError: true });
   const stats = await fs.stat(targetPath);
   return {
     path: path.resolve(targetPath),
@@ -184,8 +175,6 @@ async function getFileStats(targetPath) {
  * @param {string} dest
  */
 async function copyFile(src, dest) {
-  validateFilePath(src, null, { throwOnError: true });
-  validateFilePath(dest, null, { throwOnError: true });
   const destDir = path.dirname(dest);
   await fs.mkdir(destDir, { recursive: true });
   await fs.copyFile(src, dest);
@@ -199,7 +188,6 @@ async function copyFile(src, dest) {
  * @param {boolean} [recursive=true]
  */
 async function searchFiles(dirPath, pattern, recursive = true) {
-  validateFilePath(dirPath, null, { throwOnError: true });
   const all = await listDirectory(dirPath, { recursive, maxDepth: 5 });
   const regex = pattern instanceof RegExp ? pattern : new RegExp(pattern, 'i');
   return all.filter(item => regex.test(item.name));

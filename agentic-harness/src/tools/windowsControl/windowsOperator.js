@@ -5,11 +5,14 @@
  * application launching/closing, window management, screen perception, and text-to-speech.
  */
 
-const { execSync } = require('child_process');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
-const { runPowerShell: runPersistentPowerShell } = require('./robot');
+const {
+  runPowerShell: runPersistentPowerShell,
+  runPowerShellIsolated,
+  getActiveWindow: getActiveWindowFast
+} = require('./robot');
 
 const isWindows = process.platform === 'win32';
 
@@ -181,7 +184,10 @@ async function moveMouseSmooth(targetX, targetY, speed = 1) {
       Start-Sleep -Milliseconds 6;
     }
   `;
-  await runPowerShell(script);
+  // Cursor movement must not wait behind a slow screen/UIA command on the
+  // persistent worker. This isolated call is bounded and still uses the real
+  // Windows pointer, with the interpolation above providing visible motion.
+  await runPowerShellIsolated(script, 5000);
   return { success: true, x: targetX, y: targetY };
 }
 
@@ -559,9 +565,12 @@ async function seeScreen(optionsOrPath = null, yArg = null, wArg = null, hArg = 
 
   const outputPath = opts.outputPath || null;
   const includeImage = Boolean(opts.includeImage || outputPath);
-  const maxElements = Number.isFinite(Number(opts.maxElements)) ? Math.max(10, Math.min(200, Number(opts.maxElements))) : 80;
-  const maxOcrLines = Number.isFinite(Number(opts.maxOcrLines)) ? Math.max(10, Math.min(200, Number(opts.maxOcrLines))) : 100;
-  const maxOcrWords = Number.isFinite(Number(opts.maxOcrWords)) ? Math.max(10, Math.min(500, Number(opts.maxOcrWords))) : 160;
+  // A screenshot plus UI Automation is usually sufficient for a visual model;
+  // OCR is optional there because it is the most expensive part of perception.
+  const includeOcr = opts.includeOcr === undefined ? !includeImage : Boolean(opts.includeOcr);
+  const maxElements = Number.isFinite(Number(opts.maxElements)) ? Math.max(10, Math.min(200, Number(opts.maxElements))) : includeImage ? 60 : 80;
+  const maxOcrLines = Number.isFinite(Number(opts.maxOcrLines)) ? Math.max(10, Math.min(200, Number(opts.maxOcrLines))) : includeImage ? 50 : 100;
+  const maxOcrWords = Number.isFinite(Number(opts.maxOcrWords)) ? Math.max(10, Math.min(500, Number(opts.maxOcrWords))) : includeImage ? 80 : 160;
   const includeRaw = Boolean(opts.includeRaw);
   const targetPath = outputPath || (includeImage ? path.join(os.tmpdir(), `human_eye_${Date.now()}.jpg`) : '');
   const escapedPath = targetPath.replace(/'/g, "''");
@@ -703,7 +712,7 @@ async function seeScreen(optionsOrPath = null, yArg = null, wArg = null, hArg = 
         $capErr = $_.Exception.Message
       }
     } finally { $g.Dispose() }
-    if (-not $capErr -and $script:ocrEngine) {
+    if (${includeOcr ? '$true' : '$false'} -and -not $capErr -and $script:ocrEngine) {
       try {
         $ms = New-Object System.IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Bmp); $by = $ms.ToArray(); $ms.Dispose()
         $ras = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
@@ -746,7 +755,7 @@ async function seeScreen(optionsOrPath = null, yArg = null, wArg = null, hArg = 
           }
         }
       } catch { $ocrErr = $_.Exception.Message }
-    } elseif (-not $capErr) {
+    } elseif (${includeOcr ? '$true' : '$false'} -and -not $capErr) {
       $ocrErr = 'Windows OCR engine is unavailable.'
     }
     if (${includeImage ? '$true' : '$false'} -and -not $capErr -and '${escapedPath}') {
@@ -764,7 +773,17 @@ async function seeScreen(optionsOrPath = null, yArg = null, wArg = null, hArg = 
     Write-Output ('__OCR_JSON__' + (@{ err = $capErr; ocrErr = $ocrErr; ocr = @($ocr); words = @($ocrWords) } | ConvertTo-Json -Depth 6 -Compress))
   `;
 
-  const [uiaOut, ocrOut] = [await runPowerShell(uiaScript), await runPowerShell(ocrScript)];
+  // Do not serialize two heavyweight perception scripts behind the shared
+  // PowerShell worker. A stuck UIA/OCR request is killed at the deadline and
+  // cannot block unrelated input calls queued on that worker.
+  const [uiaResult, ocrResult] = await Promise.allSettled([
+    runPowerShellIsolated(uiaScript, 8000),
+    includeOcr || includeImage
+      ? runPowerShellIsolated(ocrScript, 10000)
+      : Promise.resolve('__OCR_JSON__{}')
+  ]);
+  const uiaOut = uiaResult.status === 'fulfilled' ? uiaResult.value : '';
+  const ocrOut = ocrResult.status === 'fulfilled' ? ocrResult.value : '';
   let uia = {};
   let ocr = {};
   const uIdx = uiaOut.indexOf('__UIA_JSON__');
@@ -780,7 +799,8 @@ async function seeScreen(optionsOrPath = null, yArg = null, wArg = null, hArg = 
     screenHeight: uia.sh || uia.h || 1080,
     cursor: { x: uia.cx || 0, y: uia.cy || 0 },
     activeWindow: uia.win || '',
-    captureError: ocr.err || ocr.ocrErr || null,
+    captureError: ocr.err || ocr.ocrErr || (ocrResult.status === 'rejected' ? ocrResult.reason?.message : null) ||
+      (uiaResult.status === 'rejected' ? uiaResult.reason?.message : null) || null,
     uiElements: uia.ui || [],
     ocrLines: ocr.ocr || [],
     ocrWords: ocr.words || []
@@ -820,7 +840,7 @@ async function seeScreen(optionsOrPath = null, yArg = null, wArg = null, hArg = 
   }
   if (ocrWords.length > 0) {
     textLines.push('OCR word targets (click at the word center x,y; bounds are x,y,width,height):');
-    for (const word of ocrWords.slice(0, 100)) {
+    for (const word of ocrWords.slice(0, includeImage ? 60 : 100)) {
       textLines.push(`- [W${word.id}, L${word.lineId}] "${word.text}" @ (${word.x},${word.y}) bounds (${word.bounds.x},${word.bounds.y},${word.bounds.width},${word.bounds.height})`);
     }
   }
@@ -859,16 +879,7 @@ async function seeScreenRegion(x, y, width, height, options = {}) {
  * Get active foreground window title
  */
 async function getActiveWindow() {
-  const script = `
-    ${WIN32_OPERATOR_CORE}
-    $h = [WinHumanCore]::GetForegroundWindow();
-    $sb = New-Object System.Text.StringBuilder 256;
-    [WinHumanCore]::GetWindowText($h, $sb, 256) | Out-Null;
-    Write-Output "$h|$($sb.ToString())";
-  `;
-  const output = await runPowerShell(script);
-  const [h, ...titleParts] = output.split('|');
-  return { handle: h?.trim() || '0', title: titleParts.join('|').trim() || 'Desktop' };
+  return getActiveWindowFast();
 }
 
 // --- SYSTEM VOICE & NOTIFICATION ---

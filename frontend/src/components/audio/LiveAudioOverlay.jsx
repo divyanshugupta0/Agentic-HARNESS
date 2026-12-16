@@ -10,6 +10,8 @@ import {
   Send
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { chatService } from '../../services/chatService';
+import { audioConfigService } from '../../services/audioConfigService';
 import { useChat } from '../../hooks/useChat';
 import { providerService } from '../../services/providerService';
 import { fileService } from '../../services/fileService';
@@ -17,6 +19,53 @@ import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../.
 import { LiquidOrbVisualizer } from './LiquidOrbVisualizer';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+
+function cleanSpeechText(text) {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/```(?:tool_call|json)?[\s\S]*?```/gi, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`#>~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isLikelySpeechEcho(transcript, spokenText) {
+  const normalize = (value) => String(value || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const heard = normalize(transcript);
+  const spoken = normalize(spokenText);
+  if (heard.length < 8 || !spoken) return false;
+  if (spoken.includes(heard)) return true;
+
+  const heardWords = heard.split(' ');
+  const spokenWords = spoken.split(' ');
+  if (heardWords.length < 3 || spokenWords.length < heardWords.length - 1) return false;
+  for (let i = 0; i <= spokenWords.length - heardWords.length + 1; i += 1) {
+    const window = spokenWords.slice(i, i + heardWords.length).join(' ');
+    const matches = heardWords.filter((word, index) => word === spokenWords[i + index]).length;
+    if (matches / heardWords.length >= 0.85 || window.includes(heard)) return true;
+  }
+  return false;
+}
+
+function isLikelyTranscriptionArtifact(text) {
+  const value = String(text || '').trim();
+  if (!value) return true;
+  if (/\btranscrib(?:e|ed|ing|tion)\b/i.test(value) &&
+      /\b(?:english|hindi|hinglish|language|audio|spoken words?)\b/i.test(value)) {
+    return true;
+  }
+
+  // Voice STT sometimes turns silence/noise into a long list of repeated
+  // decimal measurements. Don't launch desktop actions from that guess.
+  const measurements = value.match(/\b\d+(?:\.\d+)?\s*(?:km|cm|mm|m)\b/gi) || [];
+  const hasCommand = /\b(?:open|launch|click|move|type|write|send|search|find|close|switch|play|stop|start|save|delete|create|turn|scroll|press|go)\b/i.test(value);
+  return measurements.length >= 6 && !hasCommand;
+}
 
 const VOICE_OPTIONS = [
   { id: 'en-US-AriaNeural', name: 'Aria', desc: 'Warm & expressive' },
@@ -31,12 +80,21 @@ const VOICE_OPTIONS = [
  * and routes captured voice directly to the currently selected model.
  */
 export function LiveAudioOverlay({ isOpen, onClose }) {
-  const { selectedModel, activeTools } = useChat();
+  const { selectedModel, activeTools, agentStatus, sendMessage, syncLiveTranscriptMessage } = useChat();
+  const sendMessageRef = useRef(sendMessage);
+  const syncMsgRef = useRef(syncLiveTranscriptMessage);
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  }, [sendMessage]);
+  useEffect(() => {
+    syncMsgRef.current = syncLiveTranscriptMessage;
+  }, [syncLiveTranscriptMessage]);
+  const initialAudioCfg = audioConfigService.getConfig();
   const [isActive, setIsActive] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
+  const [isMuted, setIsMuted] = useState(Boolean(initialAudioCfg.isMuted));
   const [isUserSpeaking, setIsUserSpeaking] = useState(false);
   const [duplexState, setDuplexState] = useState('IDLE'); // IDLE, LISTENING, THINKING, SPEAKING, INTERRUPTED
-  const [voicePersona, setVoicePersona] = useState('en-US-AriaNeural');
+  const [voicePersona, setVoicePersona] = useState(initialAudioCfg.voicePersona || 'en-US-AriaNeural');
   const [sessionDuration, setSessionDuration] = useState(0);
   const [showConfig, setShowConfig] = useState(false);
   const [hardwareInfo, setHardwareInfo] = useState({
@@ -48,7 +106,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   const [userTranscript, setUserTranscript] = useState('');
   const [micLevel, setMicLevel] = useState(0);
   const [audioDevices, setAudioDevices] = useState([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState('');
+  const [selectedDeviceId, setSelectedDeviceId] = useState(initialAudioCfg.deviceId || '');
+  const audioConfigRef = useRef(initialAudioCfg);
   const [isManualRecording, setIsManualRecording] = useState(false);
   const [activeTarget, setActiveTarget] = useState(() => providerService.getActiveTarget(selectedModel));
   const [audioInstances, setAudioInstances] = useState({ analyser: null, context: null });
@@ -60,6 +119,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   const mediaStreamRef = useRef(null);
   const streamAbortRef = useRef(null);
   const activeAudioElRef = useRef(null);
+  const activePlaybackResolveRef = useRef(null);
+  const lastSpokenTextRef = useRef('');
   const historyRef = useRef([]);
   const timerRef = useRef(null);
   const duplexStateRef = useRef('IDLE');
@@ -71,6 +132,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   const pendingVoiceQuestionRef = useRef(null);
   const speechGenRef = useRef(0);
   const ttsFallbackTimerRef = useRef(null);
+  const liveAssistMsgIdRef = useRef(null);
+  const resetVadRef = useRef(null);
+  const agentStatusRef = useRef(agentStatus);
+  const voiceCommandQueueRef = useRef([]);
+  const voiceQueueBusyRef = useRef(false);
+  const voiceQueueEpochRef = useRef(0);
 
   useEffect(() => {
     activeToolsRef.current = activeTools;
@@ -85,6 +152,29 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   }, [isMuted]);
 
   useEffect(() => {
+    agentStatusRef.current = agentStatus;
+  }, [agentStatus]);
+
+  useEffect(() => {
+    return audioConfigService.subscribe((nextCfg) => {
+      const prevDeviceId = audioConfigRef.current?.deviceId || '';
+      audioConfigRef.current = nextCfg;
+      if (nextCfg.voicePersona && nextCfg.voicePersona !== voicePersona) {
+        setVoicePersona(nextCfg.voicePersona);
+      }
+      if (typeof nextCfg.isMuted === 'boolean' && nextCfg.isMuted !== isMutedRef.current) {
+        setIsMuted(nextCfg.isMuted);
+      }
+      if ((nextCfg.deviceId || '') !== prevDeviceId) {
+        setSelectedDeviceId(nextCfg.deviceId || '');
+        if (isOpen) {
+          initWebAudio(nextCfg.deviceId || '');
+        }
+      }
+    });
+  }, [isOpen, voicePersona]);
+
+  useEffect(() => {
     selectedModelRef.current = selectedModel;
     setActiveTarget(providerService.getActiveTarget(selectedModel));
     return providerService.subscribe(() => {
@@ -93,28 +183,129 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   }, [selectedModel]);
 
   useEffect(() => {
+    const isElectronEnv = typeof window !== 'undefined' && Boolean(window.api?.sendMessage);
+    if (typeof window !== 'undefined') {
+      window.__openanchorAudioModeActive = Boolean(isOpen);
+      window.__openanchorVoiceQuestionHandler = isOpen
+        ? async ({ questions = [], signal } = {}) => {
+          const answers = {};
+          for (const q of questions) {
+            if (signal?.aborted) {
+              return { cancelled: true, answers };
+            }
+            const qText = q?.question || q?.prompt || q?.label || 'Please clarify.';
+            const opts = Array.isArray(q?.options)
+              ? q.options.map((o) => (typeof o === 'string' ? o : o.label || o.value || String(o)))
+              : [];
+            const optSuffix = opts.length > 0
+              ? ` Options: ${opts.join(', ')}.`
+              : q?.type === 'confirm'
+                ? ' Please say yes or no.'
+                : '';
+            const spokenPrompt = `${qText}${optSuffix}`;
+
+            if (audioConfigRef.current?.autoSpeakReplies !== false) {
+              const qGen = ++speechGenRef.current;
+              duplexStateRef.current = 'SPEAKING';
+              setDuplexState('SPEAKING');
+              setCaption(spokenPrompt);
+              const qTts = await requestNeuralSpeech(spokenPrompt, {
+                voice: voicePersona,
+                rate: audioConfigRef.current?.speechRate || 1.0
+              });
+              if (qTts?.audioBase64) {
+                await playNeuralSpeechBuffer(qTts.audioBase64, spokenPrompt, qTts.mimeType || 'audio/mp3', qGen);
+              } else {
+                reportLocalTtsUnavailable(spokenPrompt, qGen);
+              }
+            } else {
+              duplexStateRef.current = 'LISTENING';
+              setDuplexState('LISTENING');
+              resetVadRef.current?.();
+            }
+
+            const spokenAnswer = await new Promise((resolve, reject) => {
+              if (signal?.aborted) {
+                reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+                return;
+              }
+              const onAbort = () => {
+                if (pendingVoiceQuestionRef.current) {
+                  pendingVoiceQuestionRef.current = null;
+                }
+                reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+              };
+              signal?.addEventListener('abort', onAbort, { once: true });
+              pendingVoiceQuestionRef.current = (ans) => {
+                signal?.removeEventListener('abort', onAbort);
+                resolve(ans);
+              };
+            });
+
+            answers[q?.id || qText] = spokenAnswer;
+          }
+          return { cancelled: false, answers };
+        }
+        : null;
+    }
     if (isOpen) {
       startSession();
-      if (typeof window !== 'undefined' && window.api?.sendMessage) {
-        window.api.sendMessage('window:setTheme', {
-          mode: 'dark',
-          backgroundColor: '#07090f',
-          symbolColor: '#f8fafc'
-        }).catch(() => {});
+      if (isElectronEnv && audioConfigRef.current?.showFloatingOrb !== false) {
+        api.send('orb:show').catch(() => { });
+        api.send('pip:update', { audioModeActive: true }).catch(() => { });
       }
     } else {
       stopSession();
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('app:sync-window-theme'));
+        window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+      }
+      if (isElectronEnv) {
+        api.send('orb:state', { phase: 'idle', statusText: 'IDLE' }).catch(() => { });
+        api.send('orb:hide').catch(() => { });
+        api.send('pip:update', { audioModeActive: false }).catch(() => { });
       }
     }
     return () => {
       stopSession();
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('app:sync-window-theme'));
+        window.__openanchorAudioModeActive = false;
+        window.__openanchorVoiceQuestionHandler = null;
+        window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+      }
+      if (isElectronEnv) {
+        api.send('orb:state', { phase: 'idle', statusText: 'IDLE' }).catch(() => { });
+        api.send('orb:hide').catch(() => { });
+        api.send('pip:update', { audioModeActive: false }).catch(() => { });
       }
     };
   }, [isOpen]);
+
+  // Sync live audio duplex state directly to the floating Neural Orb
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.api?.sendMessage) return;
+    if (!isOpen) {
+      api.send('orb:state', { phase: 'idle', statusText: 'IDLE' }).catch(() => { });
+      return;
+    }
+    if (isMuted) {
+      api.send('orb:state', { phase: 'idle', statusText: 'MUTED' }).catch(() => { });
+      return;
+    }
+    const phaseMap = {
+      IDLE: { phase: 'idle', statusText: 'IDLE' },
+      LISTENING: { phase: 'listening', statusText: isUserSpeaking ? 'HEARING...' : 'LISTENING' },
+      THINKING: {
+        phase: 'thinking',
+        statusText: isUserSpeaking
+          ? (agentStatus === 'running' ? 'TAKING OVER' : 'HEARING...')
+          : 'THINKING'
+      },
+      SPEAKING: { phase: 'speaking', statusText: 'SPEAKING' },
+      INTERRUPTED: { phase: 'listening', statusText: 'LISTENING' }
+    };
+    const mapped = phaseMap[duplexState] || { phase: 'listening', statusText: 'LISTENING' };
+    api.send('orb:state', mapped).catch(() => { });
+  }, [isOpen, isMuted, duplexState, isUserSpeaking, agentStatus]);
 
   useEffect(() => {
     if (isActive) {
@@ -155,14 +346,20 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       }
     }
 
-    // Peak-normalize quiet laptop mics for clear speech recognition
+    // Remove DC offset and peak-normalize quiet laptop mics for clear speech recognition
+    let mean = 0;
+    for (let i = 0; i < samples.length; i++) {
+      mean += samples[i];
+    }
+    mean /= Math.max(1, samples.length);
     let peak = 0;
     for (let i = 0; i < samples.length; i++) {
+      samples[i] -= mean;
       const a = Math.abs(samples[i]);
       if (a > peak) peak = a;
     }
     if (peak > 0.004) {
-      const gain = Math.min(18, 0.85 / peak);
+      const gain = Math.min(14, 0.85 / peak);
       if (gain > 1.05) {
         for (let i = 0; i < samples.length; i++) {
           samples[i] *= gain;
@@ -206,70 +403,69 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     return btoa(binary);
   };
 
-  const transcribeLocalWav = async (wavBase64) => {
-    if (!wavBase64) return { success: false, text: '' };
-    if (typeof window !== 'undefined' && window.api?.sendMessage) {
-      return await api.send('liveAudio:transcribeWav', { wavBase64 });
-    }
-    const res = await fetch(`${API_BASE_URL}/api/audio/transcribe-local`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ wavBase64 })
-    });
-    return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
-  };
-
   const transcribeBestAvailable = async (wavBase64) => {
     if (!wavBase64) return { success: false, text: '' };
+
     const configured = providerService.getConfiguredProviders();
-    const active = providerService.getActiveTarget(selectedModelRef.current);
-    const geminiProv = configured.find(
-      (p) => p.type === 'gemini' && p.status !== 'error' && providerService.getApiKey(p.id)
+    const geminiProvider = configured.find((provider) =>
+      provider.type === 'gemini' && provider.status !== 'error' && providerService.getApiKey(provider.id)
     );
-    const whisperProv = configured.find(
-      (p) =>
-        p.status !== 'error' &&
-        providerService.getApiKey(p.id) &&
-        (p.baseURL?.includes('groq.com') || p.baseURL?.includes('openai.com'))
+    const whisperProvider = configured.find((provider) =>
+      provider.status !== 'error' &&
+      providerService.getApiKey(provider.id) &&
+      (provider.type === 'groq' || provider.type === 'openai' ||
+        provider.baseURL?.includes('groq.com') || provider.baseURL?.includes('openai.com'))
     );
-
     const candidates = [];
-    if (geminiProv) {
-      const geminiModel =
-        active?.provider?.id === geminiProv.id && active?.model?.id
-          ? active.model.id
-          : geminiProv.models?.find((m) => /flash|pro/i.test(m.id))?.id ||
-            geminiProv.models?.[0]?.id ||
-            'gemini-2.5-flash';
-      candidates.push({ prov: geminiProv, model: geminiModel });
+
+    if (geminiProvider) {
+      const sttModels = [
+        geminiProvider.models?.find((item) => /^gemini-2\.5-flash(?:-|$)/i.test(item.id))?.id,
+        geminiProvider.models?.find((item) => /^gemini-2\.0-flash(?:-|$)/i.test(item.id))?.id,
+        geminiProvider.models?.find((item) => /flash/i.test(item.id) && !/live/i.test(item.id))?.id,
+        'gemini-2.5-flash'
+      ].filter((model, index, models) => model && models.indexOf(model) === index);
+      for (const model of sttModels) candidates.push({ provider: geminiProvider, model });
     }
-    if (whisperProv) {
-      candidates.push({ prov: whisperProv, model: whisperProv.models?.[0]?.id });
+    if (whisperProvider) {
+      const baseURL = whisperProvider.baseURL ||
+        (whisperProvider.type === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://api.openai.com/v1');
+      candidates.push({ provider: { ...whisperProvider, baseURL }, model: whisperProvider.models?.[0]?.id });
     }
 
-    for (const { prov, model } of candidates) {
+    let lastCloudError = '';
+    for (const { provider, model } of candidates) {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/audio/transcribe-whisper`, {
+        const response = await fetch(`${API_BASE_URL}/api/audio/transcribe-whisper`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(20000),
           body: JSON.stringify({
             wavBase64,
+            language: audioConfigRef.current?.sttLanguage || 'auto',
             provider: {
-              type: prov.type,
-              baseURL: prov.baseURL,
-              apiKey: providerService.getApiKey(prov.id)
+              type: provider.type,
+              baseURL: provider.baseURL,
+              apiKey: providerService.getApiKey(provider.id)
             },
             model
           })
         });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data?.success) {
-          return data;
-        }
-      } catch (_) {}
+        const result = await response.json().catch(() => ({}));
+        if (response.ok && result?.success && String(result.text || '').trim()) return result;
+        lastCloudError = result?.error || `${provider.name} transcription failed (HTTP ${response.status}).`;
+      } catch (_) {
+        lastCloudError = `${provider.name} transcription request failed or timed out.`;
+      }
     }
 
-    return await transcribeLocalWav(wavBase64);
+    return {
+      success: false,
+      text: '',
+      error: candidates.length
+        ? `${lastCloudError || 'Cloud speech recognition failed.'} Check the provider configuration and try again.`
+        : 'No cloud speech recognition provider is configured. Add a Gemini, OpenAI, or Groq provider first.'
+    };
   };
 
   const refreshAudioDevices = async () => {
@@ -281,7 +477,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       if (!selectedDeviceId && inputs.length > 0) {
         setSelectedDeviceId(inputs[0].deviceId);
       }
-    } catch (_) {}
+    } catch (_) { }
   };
 
   const teardownWebAudio = () => {
@@ -290,13 +486,13 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       try {
         processorNodeRef.current.onaudioprocess = null;
         processorNodeRef.current.disconnect();
-      } catch (_) {}
+      } catch (_) { }
       processorNodeRef.current = null;
     }
     if (sourceNodeRef.current) {
       try {
         sourceNodeRef.current.disconnect();
-      } catch (_) {}
+      } catch (_) { }
       sourceNodeRef.current = null;
     }
     if (mediaStreamRef.current) {
@@ -304,7 +500,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       mediaStreamRef.current = null;
     }
     if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current.close().catch(() => { });
       audioContextRef.current = null;
     }
     setAudioInstances({ analyser: null, context: null });
@@ -322,16 +518,16 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
       const audioConstraints = overrideDeviceId
         ? {
-            deviceId: { exact: overrideDeviceId },
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          }
+          deviceId: { exact: overrideDeviceId },
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
         : {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          };
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        };
 
       let stream;
       try {
@@ -388,21 +584,40 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       setAudioInstances({ analyser, context: ctx });
 
       const preRoll = [];
-      const MAX_PRE_ROLL = 4;
+      const MAX_PRE_ROLL = 7;
       let capturedChunks = [];
       let isCapturing = false;
       let speechStartAt = 0;
       let lastVoiceAt = 0;
       let lastUiMeterAt = 0;
-      let lastInterimAt = 0;
-      let isInterimBusy = false;
       let isFinalizing = false;
+      let captureStartedWhileSpeaking = false;
+      let captureStartedDuringThinking = false;
       let noiseFloor = 0.0012;
       let consecutiveSpeechFrames = 0;
 
+      resetVadRef.current = () => {
+        if (isCapturing || isFinalizing) {
+          return;
+        }
+        noiseFloor = 0.0012;
+        consecutiveSpeechFrames = 0;
+        isCapturing = false;
+        capturedChunks = [];
+        captureStartedWhileSpeaking = false;
+        captureStartedDuringThinking = false;
+        preRoll.length = 0;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => { });
+        }
+      };
+
       // Classify whether a frame is likely human vocal speech rather than music/noise
       const isHumanSpeechFrame = (samples, sampleRate, rms) => {
-        const dynamicThreshold = Math.max(0.0024, noiseFloor * 2.1);
+        const sens = audioConfigRef.current?.vadSensitivity || 'medium';
+        const baseFloor = sens === 'high' ? 0.0035 : sens === 'low' ? 0.012 : 0.006;
+        const mult = sens === 'high' ? 2.0 : sens === 'low' ? 3.0 : 2.4;
+        const dynamicThreshold = Math.max(baseFloor, noiseFloor * mult);
         if (rms <= dynamicThreshold) return false;
 
         // 1) Zero-Crossing Rate (ZCR) check: reject sub-bass/rumble (<0.012) & hiss/cymbals (>0.28)
@@ -438,8 +653,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           if (norm > bestNormCorr) bestNormCorr = norm;
         }
 
-        // Voiced human speech harmonic periodicity threshold (relaxed for softer / bilingual speech)
-        return bestNormCorr >= 0.24;
+        // Voiced human speech harmonic periodicity threshold
+        return bestNormCorr >= 0.22;
       };
 
       const finalizeUtterance = async (wasManual = false) => {
@@ -454,7 +669,11 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         capturedChunks = [];
         const duration = performance.now() - speechStartAt;
 
-        if ((!wasManual && duration < 200) || chunksToProcess.length === 0) {
+        if ((!wasManual && duration < 450) || chunksToProcess.length === 0) {
+          captureStartedWhileSpeaking = false;
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+          }
           isFinalizing = false;
           return;
         }
@@ -463,33 +682,97 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           setDuplexState('THINKING');
           duplexStateRef.current = 'THINKING';
           setUserTranscript('Transcribing...');
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: 'Transcribing spoken voice...' } }));
+          }
           const wavB64 = encodePcmWavBase64(chunksToProcess, ctx.sampleRate);
           const sttRes = await transcribeBestAvailable(wavB64);
 
           if (!sttRes?.success) {
+            setUserTranscript('');
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+            }
+            const outputStillPlaying = Boolean(
+              (activeAudioElRef.current && !activeAudioElRef.current.paused)
+            );
+            const nextState = captureStartedWhileSpeaking && outputStillPlaying ? 'SPEAKING' : 'LISTENING';
+            captureStartedWhileSpeaking = false;
             setCaption(sttRes?.error || 'Local speech recognition failed.');
-            setDuplexState('LISTENING');
-            duplexStateRef.current = 'LISTENING';
+            setDuplexState(nextState);
+            duplexStateRef.current = nextState;
+            resetVadRef.current?.();
             isFinalizing = false;
             return;
           }
 
           const heard = String(sttRes.text || '').trim();
-          if (!heard) {
+          const capturedDuringSpeech = captureStartedWhileSpeaking;
+          const capturedDuringThinking = captureStartedDuringThinking;
+          captureStartedWhileSpeaking = false;
+          captureStartedDuringThinking = false;
+          if (capturedDuringSpeech && isLikelySpeechEcho(heard, lastSpokenTextRef.current)) {
             setUserTranscript('');
-            setCaption(wasManual ? "Didn't catch any words. Try speaking again." : '');
-            setDuplexState('LISTENING');
-            duplexStateRef.current = 'LISTENING';
+            const outputStillPlaying = Boolean(
+              (activeAudioElRef.current && !activeAudioElRef.current.paused)
+            );
+            const nextState = outputStillPlaying ? 'SPEAKING' : 'LISTENING';
+            duplexStateRef.current = nextState;
+            setDuplexState(nextState);
+            resetVadRef.current?.();
+            return;
+          }
+          const isHallucination = !heard || /^(?:\[.*\]|\(.*\)|thank\s*you\.?|thanks\s+for\s+watching\.?|you\.?|bye\.?|[.,!?]+)$/i.test(heard);
+          const isTranscriptArtifact = isLikelyTranscriptionArtifact(heard);
+          if (isHallucination || isTranscriptArtifact) {
+            const outputStillPlaying = Boolean(
+              (activeAudioElRef.current && !activeAudioElRef.current.paused)
+            );
+            const nextState = capturedDuringSpeech && outputStillPlaying ? 'SPEAKING' : 'LISTENING';
+            setUserTranscript('');
+            duplexStateRef.current = nextState;
+            setDuplexState(nextState);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+            }
+            setCaption(wasManual || isTranscriptArtifact ? "I couldn't hear a clear command. Please repeat it." : '');
+            resetVadRef.current?.();
             isFinalizing = false;
             return;
           }
 
+          if (capturedDuringSpeech || (capturedDuringThinking && agentStatusRef.current === 'running')) {
+            // Confirmed speech takes control from the current reply/task. Wait
+            // for transcription first so room noise never cancels desktop work.
+            await handleBargeIn();
+          }
+
           setUserTranscript(heard);
-          await sendToLiveLlm({ textPrompt: heard });
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+          }
+          if (pendingVoiceQuestionRef.current) {
+            const resolveVoiceQ = pendingVoiceQuestionRef.current;
+            pendingVoiceQuestionRef.current = null;
+            resolveVoiceQ(heard);
+          } else {
+            enqueueVoiceCommand(heard);
+          }
         } catch (err) {
+          setUserTranscript('');
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+          }
+          const outputStillPlaying = Boolean(
+            (activeAudioElRef.current && !activeAudioElRef.current.paused)
+          );
+          const nextState = captureStartedWhileSpeaking && outputStillPlaying ? 'SPEAKING' : 'LISTENING';
+          captureStartedWhileSpeaking = false;
+          captureStartedDuringThinking = false;
           setCaption(`Voice transcription error: ${err.message || 'Unknown error'}`);
-          setDuplexState('LISTENING');
-          duplexStateRef.current = 'LISTENING';
+          setDuplexState(nextState);
+          duplexStateRef.current = nextState;
+          resetVadRef.current?.();
         } finally {
           isFinalizing = false;
         }
@@ -524,12 +807,14 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           setMicLevel(pct);
         }
 
-        if (isMutedRef.current || isFinalizing || duplexStateRef.current === 'THINKING') {
+        if (isMutedRef.current || isFinalizing) {
           if (isCapturing) {
             isCapturing = false;
             capturedChunks = [];
             setIsUserSpeaking(false);
           }
+          preRoll.length = 0;
+          consecutiveSpeechFrames = 0;
           return;
         }
 
@@ -537,8 +822,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         if (preRoll.length > MAX_PRE_ROLL) preRoll.shift();
 
         const speechDetected = isHumanSpeechFrame(copy, ctx.sampleRate, rms);
-        if (!isCapturing && !speechDetected) {
-          noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+        if (duplexStateRef.current === 'LISTENING' && !isCapturing && !speechDetected) {
+          noiseFloor = Math.min(0.015, noiseFloor * 0.95 + rms * 0.05);
         }
 
         if (speechDetected) {
@@ -547,17 +832,23 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           consecutiveSpeechFrames = 0;
         }
 
-        const sustainThreshold = Math.max(0.0022, noiseFloor * 1.7);
+        const sustainThreshold = Math.max(0.0045, noiseFloor * 1.9);
         if (consecutiveSpeechFrames >= 2 || isManualRecordingRef.current) {
-          if (duplexStateRef.current === 'SPEAKING' && consecutiveSpeechFrames >= 2) {
-            handleBargeIn();
-          }
-          if (!isCapturing && (duplexStateRef.current === 'LISTENING' || isManualRecordingRef.current)) {
+          if (!isCapturing && (
+            duplexStateRef.current === 'LISTENING' ||
+            duplexStateRef.current === 'THINKING' ||
+            (duplexStateRef.current === 'SPEAKING' && audioConfigRef.current?.bargeInEnabled !== false) ||
+            isManualRecordingRef.current
+          )) {
             isCapturing = true;
+            captureStartedWhileSpeaking = duplexStateRef.current === 'SPEAKING';
+            captureStartedDuringThinking = duplexStateRef.current === 'THINKING' && agentStatusRef.current === 'running';
             setIsUserSpeaking(true);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: 'Listening to your voice...' } }));
+            }
             speechStartAt = now;
             lastVoiceAt = now;
-            lastInterimAt = now;
             capturedChunks = [...preRoll];
           }
         }
@@ -569,25 +860,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         if (isCapturing) {
           capturedChunks.push(copy);
 
-          // Real-time partial transcription every ~1.5s while speaking
-          if (now - lastInterimAt > 1500 && !isInterimBusy && capturedChunks.length > 0) {
-            lastInterimAt = now;
-            isInterimBusy = true;
-            const snapshot = [...capturedChunks];
-            const wavB64 = encodePcmWavBase64(snapshot, ctx.sampleRate);
-            transcribeLocalWav(wavB64)
-              .then((res) => {
-                if (isCapturing && res?.success && res.text) {
-                  setUserTranscript(`${res.text}...`);
-                }
-              })
-              .catch(() => {})
-              .finally(() => {
-                isInterimBusy = false;
-              });
-          }
-
-          if (!isManualRecordingRef.current && now - lastVoiceAt > 780) {
+          if (!isManualRecordingRef.current && now - lastVoiceAt > 550) {
             finalizeUtterance(false);
           } else if (now - speechStartAt > 12000) {
             finalizeUtterance(isManualRecordingRef.current);
@@ -601,9 +874,14 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   };
 
   const startSession = async () => {
+    voiceQueueEpochRef.current += 1;
+    voiceCommandQueueRef.current = [];
     setCaption('');
     setUserTranscript('');
     historyRef.current = [];
+    // Load the local neural TTS model while the user starts speaking, so its
+    // first synthesis does not pay the model startup/download cost.
+    api.send('liveAudio:warmup').catch(() => { });
     try {
       const res = await api.send('liveAudio:start', {
         mode: 'live-audio-full-duplex',
@@ -614,7 +892,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       if (res?.hardware) {
         setHardwareInfo(res.hardware);
       }
-    } catch (_) {}
+    } catch (_) { }
 
     setIsActive(true);
     setDuplexState('LISTENING');
@@ -623,23 +901,26 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   };
 
   const stopSession = async () => {
+    voiceQueueEpochRef.current += 1;
+    voiceCommandQueueRef.current = [];
     if (streamAbortRef.current) {
-      try { streamAbortRef.current.abort(); } catch (_) {}
+      try { streamAbortRef.current.abort(); } catch (_) { }
       streamAbortRef.current = null;
     }
 
     try {
-      window.speechSynthesis?.cancel();
       await api.send('liveAudio:stop');
-    } catch (_) {}
+    } catch (_) { }
 
     if (activeAudioElRef.current) {
       try {
         activeAudioElRef.current.pause();
         activeAudioElRef.current.currentTime = 0;
-      } catch (_) {}
+      } catch (_) { }
       activeAudioElRef.current = null;
     }
+    activePlaybackResolveRef.current?.();
+    activePlaybackResolveRef.current = null;
 
     teardownWebAudio();
     isManualRecordingRef.current = false;
@@ -647,7 +928,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     if (pendingVoiceQuestionRef.current) {
       try {
         pendingVoiceQuestionRef.current.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-      } catch (_) {}
+      } catch (_) { }
       pendingVoiceQuestionRef.current = null;
     }
     setIsActive(false);
@@ -656,77 +937,88 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     setShowConfig(false);
   };
 
-  const speakWithBrowserFallback = (text, gen = speechGenRef.current) => {
-    if (gen !== speechGenRef.current) return;
+  const reportLocalTtsUnavailable = (text, gen = speechGenRef.current, keepDuplexState = false) => {
+    if (gen !== speechGenRef.current) return Promise.resolve();
+    lastSpokenTextRef.current = String(text || '');
     if (ttsFallbackTimerRef.current) {
       clearTimeout(ttsFallbackTimerRef.current);
       ttsFallbackTimerRef.current = null;
     }
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        let done = false;
-        const finish = () => {
-          if (done || gen !== speechGenRef.current) return;
-          done = true;
-          if (ttsFallbackTimerRef.current) {
-            clearTimeout(ttsFallbackTimerRef.current);
-            ttsFallbackTimerRef.current = null;
-          }
-          duplexStateRef.current = 'LISTENING';
-          setDuplexState('LISTENING');
-        };
-        utterance.onend = finish;
-        utterance.onerror = finish;
-        window.speechSynthesis.speak(utterance);
-        // Safety fallback in case Chromium/Electron speechSynthesis stalls without firing onend
-        ttsFallbackTimerRef.current = setTimeout(finish, Math.min(18000, Math.max(3000, text.length * 90)));
-        return;
-      } catch (_) {}
-    }
-    ttsFallbackTimerRef.current = setTimeout(() => {
-      if (gen !== speechGenRef.current) return;
-      duplexStateRef.current = 'LISTENING';
-      setDuplexState('LISTENING');
-    }, 3000);
-  };
-
-  const playNeuralSpeechBuffer = async (b64, fallbackText, mimeType = 'audio/mp3', gen = speechGenRef.current) => {
-    if (gen !== speechGenRef.current) return;
-    try {
-      if (activeAudioElRef.current) {
-        try {
-          activeAudioElRef.current.pause();
-          activeAudioElRef.current.currentTime = 0;
-        } catch (_) {}
-        activeAudioElRef.current = null;
-      }
-
-      const audio = new Audio(`data:${mimeType || 'audio/mp3'};base64,${b64}`);
-      audio.volume = 1.0;
-      activeAudioElRef.current = audio;
-
-      audio.onended = () => {
-        activeAudioElRef.current = null;
-        if (gen !== speechGenRef.current) return;
+    if (gen === speechGenRef.current) {
+      setCaption('Local Kokoro voice is unavailable.');
+      if (!keepDuplexState) {
         duplexStateRef.current = 'LISTENING';
         setDuplexState('LISTENING');
-      };
-
-      audio.onerror = () => {
-        activeAudioElRef.current = null;
-        if (gen !== speechGenRef.current) return;
-        speakWithBrowserFallback(fallbackText, gen);
-      };
-
-      if (gen !== speechGenRef.current) return;
-      await audio.play();
-    } catch (_) {
-      if (gen === speechGenRef.current) {
-        speakWithBrowserFallback(fallbackText, gen);
+        resetVadRef.current?.();
       }
     }
+    return Promise.resolve();
+  };
+
+  // Use only the local neural engine; never substitute an operating system voice.
+  const requestNeuralSpeech = async (text, options) => {
+    return api.send('liveAudio:speak', {
+      text,
+      options: { engine: 'kokoro-82m-onnx', ...options }
+    }).catch(() => null);
+  };
+
+  const playNeuralSpeechBuffer = (b64, fallbackText, mimeType = 'audio/mp3', gen = speechGenRef.current, keepDuplexState = false) => {
+    if (gen !== speechGenRef.current) return Promise.resolve();
+    lastSpokenTextRef.current = String(fallbackText || '');
+    return new Promise((resolve) => {
+      let finished = false;
+      let audio = null;
+      const finishPlayback = () => {
+        if (finished) return;
+        finished = true;
+        if (ttsFallbackTimerRef.current) {
+          clearTimeout(ttsFallbackTimerRef.current);
+          ttsFallbackTimerRef.current = null;
+        }
+        if (activeAudioElRef.current === audio) activeAudioElRef.current = null;
+        if (activePlaybackResolveRef.current === finishPlayback) activePlaybackResolveRef.current = null;
+        if (gen === speechGenRef.current && !keepDuplexState) {
+          duplexStateRef.current = 'LISTENING';
+          setDuplexState('LISTENING');
+          resetVadRef.current?.();
+        }
+        resolve();
+      };
+      const fallback = async () => {
+        if (finished) return;
+        if (activeAudioElRef.current === audio) activeAudioElRef.current = null;
+        if (activePlaybackResolveRef.current === finishPlayback) activePlaybackResolveRef.current = null;
+        if (gen === speechGenRef.current) {
+          await reportLocalTtsUnavailable(fallbackText, gen, keepDuplexState);
+        }
+        finishPlayback();
+      };
+
+      try {
+        if (activeAudioElRef.current) {
+          try {
+            activeAudioElRef.current.pause();
+            activeAudioElRef.current.currentTime = 0;
+          } catch (_) { }
+          activeAudioElRef.current = null;
+        }
+        audio = new Audio(`data:${mimeType || 'audio/mp3'};base64,${b64}`);
+        audio.volume = 1.0;
+        audio.playbackRate = Number(audioConfigRef.current?.speechRate) || 1.0;
+        activeAudioElRef.current = audio;
+        activePlaybackResolveRef.current = finishPlayback;
+        audio.onended = finishPlayback;
+        audio.onerror = () => { void fallback(); };
+        ttsFallbackTimerRef.current = setTimeout(
+          finishPlayback,
+          Math.min(60000, Math.max(8000, (fallbackText?.length || 40) * 200))
+        );
+        audio.play().catch(() => { void fallback(); });
+      } catch (_) {
+        void fallback();
+      }
+    });
   };
 
   const handleBargeIn = async () => {
@@ -737,28 +1029,219 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         ttsFallbackTimerRef.current = null;
       }
       if (streamAbortRef.current && !pendingVoiceQuestionRef.current) {
-        try { streamAbortRef.current.abort(); } catch (_) {}
+        try { streamAbortRef.current.abort(); } catch (_) { }
         streamAbortRef.current = null;
       }
-      window.speechSynthesis?.cancel();
+      chatService.abortActiveRun();
       if (activeAudioElRef.current) {
         try {
           activeAudioElRef.current.pause();
           activeAudioElRef.current.currentTime = 0;
-        } catch (_) {}
+        } catch (_) { }
         activeAudioElRef.current = null;
       }
+      activePlaybackResolveRef.current?.();
+      activePlaybackResolveRef.current = null;
 
       // Immediately switch to LISTENING so interrupting words are captured with zero 700ms blind spot
       duplexStateRef.current = 'LISTENING';
       setDuplexState('LISTENING');
       setCaption('Interrupted — listening...');
-      api.send('liveAudio:interrupt').catch(() => {});
+      api.send('liveAudio:interrupt').catch(() => { });
       setTimeout(() => {
         setCaption((prev) => (prev === 'Interrupted — listening...' ? '' : prev));
       }, 900);
     } catch (err) {
       console.error('Barge in failed:', err);
+    }
+  };
+
+  const sendVoiceThroughChat = async (heardText) => {
+    const cleanText = String(heardText || '').trim();
+    if (isLikelyTranscriptionArtifact(cleanText)) {
+      duplexStateRef.current = 'LISTENING';
+      setDuplexState('LISTENING');
+      setUserTranscript('');
+      setCaption("I couldn't hear a clear command. Please repeat it.");
+      resetVadRef.current?.();
+      return;
+    }
+
+    try {
+      duplexStateRef.current = 'THINKING';
+      setDuplexState('THINKING');
+
+      const streamTts = {
+        generation: ++speechGenRef.current,
+        enabled: audioConfigRef.current?.autoSpeakReplies !== false,
+        turn: null,
+        cumulative: '',
+        pending: '',
+        suppressedTurns: new Set(),
+        chunks: 0,
+        playback: Promise.resolve()
+      };
+      const enqueueSpeechChunk = (chunk) => {
+        if (!streamTts.enabled) return;
+        const text = cleanSpeechText(chunk);
+        if (!text) return;
+        streamTts.chunks += 1;
+        duplexStateRef.current = 'SPEAKING';
+        setDuplexState('SPEAKING');
+        const synthesis = requestNeuralSpeech(text, {
+          voice: voicePersona,
+          rate: audioConfigRef.current?.speechRate || 1.0
+        });
+        streamTts.playback = streamTts.playback.then(async () => {
+          const ttsRes = await synthesis;
+          if (streamTts.generation !== speechGenRef.current) return;
+          if (ttsRes?.audioBase64) {
+            await playNeuralSpeechBuffer(ttsRes.audioBase64, text, ttsRes.mimeType || 'audio/mp3', streamTts.generation, true);
+          } else {
+            await reportLocalTtsUnavailable(text, streamTts.generation, true);
+          }
+        }).catch((err) => {
+          if (streamTts.generation === speechGenRef.current) {
+            console.warn('[Live TTS] Speech chunk failed:', err?.message || err);
+          }
+        });
+      };
+      const acceptAssistantText = (cumulativeText, meta = {}) => {
+        if (!streamTts.enabled || streamTts.generation !== speechGenRef.current) return;
+        if (streamTts.turn !== meta.turn) {
+          // A new model/tool turn starts a new speakable buffer. Any unfinished
+          // preamble from the previous turn is discarded.
+          streamTts.turn = meta.turn;
+          streamTts.cumulative = '';
+          streamTts.pending = '';
+        }
+        const rawText = String(meta.raw || '');
+        const toolMarkup = /<\/?(?:tool_call|function|parameter)\b|```(?:tool_call|json)?[\s\S]*?["']tool["']\s*:|```tool_call|<\|(?:tool|function)_calls?\b|\bfunction\s*<function=|["']tool["']\s*:\s*["'][\w.-]+["']\s*,\s*["']action["']\s*:/i;
+        if (toolMarkup.test(rawText) || toolMarkup.test(String(cumulativeText || ''))) {
+          streamTts.suppressedTurns.add(meta.turn);
+          streamTts.pending = '';
+          return;
+        }
+        if (streamTts.suppressedTurns.has(meta.turn)) return;
+        const visible = cleanSpeechText(cumulativeText);
+        if (!visible) {
+          streamTts.pending = '';
+          return;
+        }
+        const delta = visible.startsWith(streamTts.cumulative)
+          ? visible.slice(streamTts.cumulative.length)
+          : '';
+        streamTts.cumulative = visible;
+        streamTts.pending += delta;
+        setCaption(visible);
+
+        const boundary = /[.!?।,;:](?:\s+|$)/g;
+        let match;
+        let consumed = 0;
+        while ((match = boundary.exec(streamTts.pending)) !== null) {
+          const end = boundary.lastIndex;
+          const phrase = streamTts.pending.slice(consumed, end).trim();
+          if (phrase) enqueueSpeechChunk(phrase);
+          consumed = end;
+        }
+        if (consumed > 0) streamTts.pending = streamTts.pending.slice(consumed);
+
+        // Start speech before a long sentence finishes, while keeping chunks
+        // large enough for natural local synthesis.
+        if (streamTts.pending.length > 76) {
+          const cutAt = streamTts.pending.lastIndexOf(' ', 64);
+          if (cutAt >= 42) {
+            enqueueSpeechChunk(streamTts.pending.slice(0, cutAt));
+            streamTts.pending = streamTts.pending.slice(cutAt + 1);
+          }
+        }
+        if (meta.final && streamTts.pending.trim()) {
+          enqueueSpeechChunk(streamTts.pending);
+          streamTts.pending = '';
+        }
+      };
+
+      // Route through ChatContext.sendMessage so user transcript, assistant reply,
+      // and all tool/work execution blocks are recorded in the active chat UI.
+      const assistantMsg = await sendMessageRef.current(cleanText, { onAssistantText: acceptAssistantText });
+      const reply = String(assistantMsg?.content || '').trim();
+
+      if (!reply || audioConfigRef.current?.autoSpeakReplies === false) {
+        speechGenRef.current += 1;
+        setCaption(reply);
+        duplexStateRef.current = 'LISTENING';
+        setDuplexState('LISTENING');
+        resetVadRef.current?.();
+        return;
+      }
+
+      setCaption(reply);
+      if (streamTts.chunks === 0 && !streamTts.suppressedTurns.has(streamTts.turn)) {
+        enqueueSpeechChunk(cleanSpeechText(reply) || reply);
+      } else if (streamTts.pending.trim()) {
+        enqueueSpeechChunk(streamTts.pending);
+        streamTts.pending = '';
+      }
+      await streamTts.playback;
+      if (streamTts.generation !== speechGenRef.current) return;
+      duplexStateRef.current = 'LISTENING';
+      setDuplexState('LISTENING');
+      resetVadRef.current?.();
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setCaption(`Voice chat error: ${err?.message || 'Unknown error'}`);
+      duplexStateRef.current = 'LISTENING';
+      setDuplexState('LISTENING');
+      resetVadRef.current?.();
+    }
+  };
+
+  const enqueueVoiceCommand = (text) => {
+    const command = String(text || '').trim();
+    if (!command) return;
+    if (voiceCommandQueueRef.current.length >= 4) {
+      setCaption('Voice command queue is full. Wait for the current task to finish.');
+      return;
+    }
+    voiceCommandQueueRef.current.push(command);
+    if (agentStatusRef.current === 'running') {
+      setCaption(`Queued voice command: ${command}`);
+    }
+    void drainVoiceCommandQueue();
+  };
+
+  const drainVoiceCommandQueue = async () => {
+    if (voiceQueueBusyRef.current) return;
+    voiceQueueBusyRef.current = true;
+    const epoch = voiceQueueEpochRef.current;
+    try {
+      while (voiceCommandQueueRef.current.length > 0 && epoch === voiceQueueEpochRef.current) {
+        const waitStarted = Date.now();
+        let timedOut = false;
+        while (agentStatusRef.current === 'running' || agentStatusRef.current === 'paused') {
+          if (epoch !== voiceQueueEpochRef.current) break;
+          if (Date.now() - waitStarted > 120_000) {
+            setCaption('The current task is still running. Your voice command was not sent.');
+            voiceCommandQueueRef.current.shift();
+            timedOut = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (epoch !== voiceQueueEpochRef.current) break;
+        if (timedOut) continue;
+        const command = voiceCommandQueueRef.current.shift();
+        if (!command) continue;
+        if (duplexStateRef.current === 'SPEAKING') {
+          await handleBargeIn();
+        }
+        await sendVoiceThroughChat(command);
+      }
+    } finally {
+      voiceQueueBusyRef.current = false;
+      if (voiceCommandQueueRef.current.length > 0 && agentStatusRef.current !== 'running') {
+        setTimeout(() => { void drainVoiceCommandQueue(); }, 0);
+      }
     }
   };
 
@@ -770,71 +1253,16 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       return;
     }
 
-    let cleanText = String(textPrompt || '').trim();
-    if (!cleanText && target.provider.type !== 'gemini' && audioPayload?.data) {
-      // If SpeechRecognition is unavailable (e.g. Electron), transcribe via a configured Gemini provider if present
-      const geminiProv = providerService
-        .getConfiguredProviders()
-        .find((p) => p.type === 'gemini' && p.status !== 'error' && providerService.getApiKey(p.id));
-      if (geminiProv) {
-        try {
-          setDuplexState('THINKING');
-          setCaption('Transcribing voice...');
-          const sttRes = await fetch(`${API_BASE_URL}/api/chat`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              provider: {
-                type: 'gemini',
-                baseURL: geminiProv.baseURL,
-                apiKey: providerService.getApiKey(geminiProv.id)
-              },
-              model: geminiProv.models?.[0]?.id || 'gemini-2.0-flash',
-              messages: [{ role: 'user', content: 'Transcribe the user audio verbatim as plain text. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Output only the transcript.' }],
-              audio: audioPayload
-            })
-          });
-          const sttData = await sttRes.json().catch(() => ({}));
-          if (sttRes.ok && sttData?.success && sttData.content) {
-            cleanText = sttData.content.trim();
-          }
-        } catch (_) {}
-      }
-    }
-
-    if (!cleanText && target.provider.type !== 'gemini') {
-      setCaption(`Voice audio requires a Google Gemini model (or SpeechRecognition support) for ${target.model.name}.`);
+    const cleanText = String(textPrompt || '').trim();
+    if (!cleanText) {
+      setCaption('No local transcript was produced. Please repeat the command.');
       setDuplexState('LISTENING');
       return;
     }
 
     // If AI asked a question via questionTool and is waiting for voice answer, resolve it directly
     if (pendingVoiceQuestionRef.current) {
-      let answerText = cleanText;
-      if (!answerText && audioPayload?.data && target.provider.type === 'gemini') {
-        try {
-          setDuplexState('THINKING');
-          setCaption('Transcribing your answer...');
-          const sttRes = await fetch(`${API_BASE_URL}/api/chat`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              provider: {
-                type: target.provider.type,
-                baseURL: target.provider.baseURL,
-                apiKey: target.apiKey
-              },
-              model: target.model.id,
-              messages: [{ role: 'user', content: 'Transcribe the user audio verbatim as plain text. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Output only the transcript.' }],
-              audio: audioPayload
-            })
-          });
-          const sttData = await sttRes.json().catch(() => ({}));
-          if (sttRes.ok && sttData?.success && sttData.content) {
-            answerText = sttData.content.trim();
-          }
-        } catch (_) {}
-      }
+      const answerText = cleanText;
       const pending = pendingVoiceQuestionRef.current;
       pendingVoiceQuestionRef.current = null;
       setUserTranscript(answerText || '(voice answer)');
@@ -844,7 +1272,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     }
 
     if (streamAbortRef.current) {
-      try { streamAbortRef.current.abort(); } catch (_) {}
+      try { streamAbortRef.current.abort(); } catch (_) { }
     }
     const abortController = new AbortController();
     streamAbortRef.current = abortController;
@@ -853,14 +1281,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     setUserTranscript(cleanText || 'Transcribing your voice...');
     setCaption('');
 
-    const isGeminiAudio = target.provider.type === 'gemini' && Boolean(audioPayload?.data);
     const userContent = cleanText || 'Listen to the user audio and respond naturally.';
     const nextHistory = [...historyRef.current, { role: 'user', content: userContent }].slice(-10);
     const activeProject = fileService.getProjectRoot();
     const baseToolPrompt = buildToolSystemPrompt(activeToolsRef.current || [], activeProject, userContent);
-    const liveVoiceInstruction = isGeminiAudio
-      ? 'You are in Live Voice Mode. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). First output a single line starting with "You: " containing the exact verbatim transcription of the user audio in the language spoken, then on a new line output your concise spoken reply (or a ```tool_call block if an action is needed).'
-      : 'You are in Live Voice Mode. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Keep spoken replies natural, concise, and direct.';
+    const liveVoiceInstruction =
+      'You are in Live Voice Mode. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Respond directly and concisely in the language they used. Do not print a transcript, transcription label, or language description. If the user asks for a desktop action, use the available tools and keep narration to a minimum.';
     const loopMessages = [
       {
         role: 'system',
@@ -870,6 +1296,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     ];
 
     try {
+      const assistMsgId = `msg-voice-assist-${Date.now()}`;
+      liveAssistMsgIdRef.current = assistMsgId;
       let finalReply = '';
       for (let turn = 0; turn < 6; turn += 1) {
         if (abortController.signal.aborted) return;
@@ -889,7 +1317,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
               },
               model: target.model.id,
               messages: loopMessages,
-              audio: turn === 0 ? audioPayload : null
+              audio: null
             })
           });
 
@@ -923,17 +1351,9 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
               if (evt.delta) {
                 turnRawText += evt.delta;
                 const cleanPreview = stripToolCallBlocks(turnRawText.replace(/<think>[\s\S]*?<\/think>/gi, ''));
-                if (isGeminiAudio && turn === 0 && cleanPreview) {
-                  const lines = cleanPreview.split(/\r?\n/);
-                  if (/^You:\s*/i.test(lines[0])) {
-                    setUserTranscript(lines[0].replace(/^You:\s*/i, '').trim());
-                    const rest = lines.slice(1).join('\n').trim();
-                    if (rest) setCaption(rest);
-                  } else {
-                    setCaption(cleanPreview);
-                  }
-                } else if (cleanPreview) {
+                if (cleanPreview) {
                   setCaption(cleanPreview);
+                  syncMsgRef.current?.({ id: liveAssistMsgIdRef.current, role: 'assistant', content: cleanPreview, isExecuting: true });
                 }
               }
             }
@@ -947,17 +1367,6 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         const calls = parseToolCalls(turnRawText);
         if (calls.length === 0) {
           let cleaned = stripToolCallBlocks(turnRawText.replace(/<think>[\s\S]*?<\/think>/gi, '')).trim();
-          if (isGeminiAudio && turn === 0) {
-            const lines = cleaned.split(/\r?\n/);
-            if (/^You:\s*/i.test(lines[0])) {
-              const heard = lines[0].replace(/^You:\s*/i, '').trim();
-              if (heard) {
-                setUserTranscript(heard);
-                nextHistory[nextHistory.length - 1] = { role: 'user', content: heard };
-              }
-              cleaned = lines.slice(1).join('\n').trim();
-            }
-          }
           finalReply = cleaned;
           break;
         }
@@ -993,8 +1402,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
               const optSuffix = opts.length > 0
                 ? ` Options: ${opts.join(', ')}.`
                 : qObj.type === 'confirm'
-                ? ' Please say yes or no.'
-                : '';
+                  ? ' Please say yes or no.'
+                  : '';
               const spokenPrompt = `${qText}${optSuffix}`;
 
               const qGen = ++speechGenRef.current;
@@ -1002,15 +1411,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
               setDuplexState('SPEAKING');
               setCaption(spokenPrompt);
 
-              const qTts = await api.send('liveAudio:speak', {
-                text: spokenPrompt,
-                options: { voice: voicePersona }
-              }).catch(() => null);
+              const qTts = await requestNeuralSpeech(spokenPrompt, { voice: voicePersona });
               if (qGen === speechGenRef.current && !abortController.signal.aborted) {
                 if (qTts?.audioBase64) {
                   await playNeuralSpeechBuffer(qTts.audioBase64, spokenPrompt, qTts.mimeType || 'audio/mp3', qGen);
                 } else {
-                  speakWithBrowserFallback(spokenPrompt, qGen);
+                reportLocalTtsUnavailable(spokenPrompt, qGen);
                 }
               }
 
@@ -1051,27 +1457,45 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         .replace(/\s+/g, ' ')
         .trim() || reply;
       historyRef.current = [...nextHistory, { role: 'assistant', content: reply }].slice(-10);
+      if (liveAssistMsgIdRef.current) {
+        syncMsgRef.current?.({
+          id: liveAssistMsgIdRef.current,
+          role: 'assistant',
+          content: reply,
+          isExecuting: false,
+          save: true
+        });
+        liveAssistMsgIdRef.current = null;
+      }
+
+      if (audioConfigRef.current?.autoSpeakReplies === false) {
+        setCaption(reply);
+        duplexStateRef.current = 'LISTENING';
+        setDuplexState('LISTENING');
+        return;
+      }
 
       const myGen = ++speechGenRef.current;
       duplexStateRef.current = 'SPEAKING';
       setDuplexState('SPEAKING');
       setCaption(reply);
 
-      const ttsRes = await api.send('liveAudio:speak', {
-        text: spokenText,
-        options: { voice: voicePersona }
-      }).catch(() => null);
+      const ttsRes = await requestNeuralSpeech(spokenText, {
+        voice: voicePersona,
+        rate: audioConfigRef.current?.speechRate || 1.0
+      });
 
       if (myGen !== speechGenRef.current || abortController.signal.aborted) return;
 
       if (ttsRes?.audioBase64) {
         await playNeuralSpeechBuffer(ttsRes.audioBase64, spokenText, ttsRes.mimeType || 'audio/mp3', myGen);
       } else {
-        speakWithBrowserFallback(spokenText, myGen);
+        reportLocalTtsUnavailable(spokenText, myGen);
       }
     } catch (err) {
       if (err?.name === 'AbortError' || abortController.signal.aborted) return;
       setCaption(`Error (${target.model.name}): ${err.message}`);
+      duplexStateRef.current = 'LISTENING';
       setDuplexState('LISTENING');
     } finally {
       if (streamAbortRef.current === abortController) {
@@ -1101,7 +1525,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       toggleMute();
     }
     if (audioContextRef.current?.state === 'suspended') {
-      audioContextRef.current.resume().catch(() => {});
+      audioContextRef.current.resume().catch(() => { });
     }
     if (duplexStateRef.current === 'SPEAKING') {
       handleBargeIn();
@@ -1141,7 +1565,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   const modelLabel = activeTarget?.model?.name || 'No Model Selected';
   const isElectron = typeof window !== 'undefined' && Boolean(window.api?.sendMessage);
 
-  if (!isOpen) return null;
+  // In Electron desktop mode, the floating Neural Orb replaces the full-screen Live Mode overlay
+  if (!isOpen || isElectron) return null;
 
   return (
     <div
@@ -1192,10 +1617,10 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
               backgroundColor: !activeTarget?.model
                 ? '#f59e0b'
                 : isMuted
-                ? '#64748b'
-                : duplexState === 'SPEAKING'
-                ? '#818cf8'
-                : '#38bdf8',
+                  ? '#64748b'
+                  : duplexState === 'SPEAKING'
+                    ? '#818cf8'
+                    : '#38bdf8',
               boxShadow: isMuted
                 ? 'none'
                 : `0 0 8px ${duplexState === 'SPEAKING' ? '#818cf8' : '#38bdf8'}`
@@ -1377,7 +1802,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
               >
                 <span>STT / TTS</span>
                 <span style={{ color: '#94a3b8', fontWeight: 500 }}>
-                  Local Speech • {hardwareInfo.isCpuOnly ? 'Kyutai TTS' : 'PersonaPlex'}
+                  PersonaPlex Live Voice • Neural TTS
                 </span>
               </div>
             </div>
@@ -1434,8 +1859,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
                 duplexState === 'INTERRUPTED'
                   ? '#fda4af'
                   : isMuted
-                  ? 'rgba(248, 250, 252, 0.5)'
-                  : 'rgba(248, 250, 252, 0.9)'
+                    ? 'rgba(248, 250, 252, 0.5)'
+                    : 'rgba(248, 250, 252, 0.9)'
             }}
           >
             {duplexState === 'THINKING' && <Loader size={15} className="spin" />}

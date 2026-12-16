@@ -1,6 +1,5 @@
 const express = require('express');
 const { routeModelRequest, streamModelRequest, fetchProviderModels } = require('../services/modelRouter');
-const { transcribeWavBase64 } = require('../../../agentic-harness/src/tools/localStt');
 const { executeTool } = require('../../../agentic-harness/src/tools');
 const {
   createTerminalSession,
@@ -99,35 +98,24 @@ router.post('/chat/stream', async (req, res) => {
 });
 
 /**
- * POST /api/audio/transcribe-local
- * Transcribes a base64-encoded PCM WAV locally using Windows System.Speech.
- */
-router.post('/audio/transcribe-local', async (req, res) => {
-  try {
-    const { wavBase64 } = req.body || {};
-    const result = await transcribeWavBase64(wavBase64);
-    return res.status(result.success ? 200 : 400).json(result);
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      error: formatRouteError(error, 'Local speech transcription failed')
-    });
-  }
-});
-
-/**
  * POST /api/audio/transcribe-whisper
  * Transcribes WAV audio using Groq Whisper (whisper-large-v3-turbo), OpenAI (whisper-1), or Gemini.
  */
 router.post('/audio/transcribe-whisper', async (req, res) => {
   try {
-    const { wavBase64, provider, model } = req.body || {};
+    const { wavBase64, provider, model, language } = req.body || {};
     if (!wavBase64) {
       return res.status(400).json({ success: false, error: 'Missing WAV audio data' });
     }
     const type = String(provider?.type || '').toLowerCase();
     const apiKey = String(provider?.apiKey || '').trim();
-    const baseURL = String(provider?.baseURL || '').replace(/\/$/, '');
+    const defaultBase =
+      type === 'groq'
+        ? 'https://api.groq.com/openai/v1'
+        : type === 'openai'
+        ? 'https://api.openai.com/v1'
+        : '';
+    const baseURL = String(provider?.baseURL || defaultBase).replace(/\/$/, '');
 
     if (type === 'gemini') {
       const result = await routeModelRequest({
@@ -137,7 +125,7 @@ router.post('/audio/transcribe-whisper', async (req, res) => {
           {
             role: 'user',
             content:
-              'Transcribe the exact spoken words in this audio verbatim as plain text. The speaker may speak English, Hindi, or mixed Hindi-English (Hinglish). Output ONLY the transcript words in the exact language spoken, with no quotes or commentary. If there is no speech or only background noise, output nothing.'
+              `Transcribe the attached audio verbatim. The speaker may use ${language && language !== 'auto' ? language : 'English, Hindi, or mixed Hindi-English (Hinglish)'}. Preserve the original language and script as spoken; do not translate, summarize, or add words. Keep names, numbers, and short command phrases faithful to the audio. If a word is unclear, omit only that word instead of guessing. Return only the transcript, with no labels or commentary. If there is no intelligible speech, return an empty response.`
           }
         ],
         audio: { mimeType: 'audio/wav', data: wavBase64 }
@@ -153,8 +141,11 @@ router.post('/audio/transcribe-whisper', async (req, res) => {
     const form = new FormData();
     form.append('file', new Blob([wavBytes], { type: 'audio/wav' }), 'speech.wav');
     form.append('model', baseURL.includes('groq.com') ? 'whisper-large-v3-turbo' : 'whisper-1');
-    // Omit fixed `language` so Whisper auto-detects English, Hindi, and mixed Hinglish naturally.
-    form.append('prompt', 'Transcribe accurately in English, Hindi, or mixed Hindi-English (Hinglish) as spoken.');
+    if (language && language !== 'auto') {
+      form.append('language', String(language));
+    }
+    form.append('temperature', '0');
+    // Do not send a vocabulary prompt: Whisper can echo it over silence or weak audio.
     form.append('response_format', 'json');
 
     const upstreamRes = await fetch(`${baseURL}/audio/transcriptions`, {

@@ -1,11 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Wrench, Square, Check, Sparkles, Mic, FileText, Shield, Box, ChevronDown, ChevronRight, ArrowLeft, Search, Cpu } from 'lucide-react';
+import { ArrowUp, Paperclip, Square, Check, Sparkles, Mic, MicOff, SlidersHorizontal, FileText, ChevronDown, ChevronRight, ArrowLeft, Search, Cpu } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
 import { useWorkspace } from '../../hooks/useWorkspace';
-import { chatService } from '../../services/chatService';
 import { providerService } from '../../services/providerService';
-import { BUILTIN_TOOLS } from '../../constants/tools';
 import { Modal } from '../common/Modal';
+import { AudioSettingsModal } from '../audio/AudioSettingsModal';
 
 const VISION_MODEL_PATTERN =
   /gemini|gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-4-vision|\bo1\b|\bo3\b|\bo4\b|claude-3|claude-4|claude-sonnet|claude-opus|claude-haiku|llama-3\.2-11b-vision|llama-3\.2-90b-vision|llama-4|qwen2-vl|qwen2\.5-vl|qwen2\.5vl|qwen3-vl|llava|moondream|minicpm-v|pixtral|gemma-?3|internvl|phi-3\.5-vision|phi-4-multimodal|grok-2-vision|grok-vision|vision|\bvl\b/i;
@@ -23,13 +22,11 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   const {
     agentStatus,
     stopAgent,
-    activeTools,
-    toggleTool,
     selectedModel,
     setSelectedModel
   } = useChat();
-  const { openLiveAudio } = useWorkspace();
-  const [isToolsPopoverOpen, setIsToolsPopoverOpen] = useState(false);
+  const { isLiveAudioOpen, openLiveAudio, closeLiveAudio } = useWorkspace();
+  const [isAudioSettingsOpen, setIsAudioSettingsOpen] = useState(false);
   const [isModelModalOpen, setIsModelModalOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState(() => providerService.getAvailableModels());
   const [configuredProviders, setConfiguredProviders] = useState(() => providerService.getConfiguredProviders());
@@ -38,10 +35,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   const [fileAttachments, setFileAttachments] = useState([]);
   const [imageAttachments, setImageAttachments] = useState([]);
   const [imageNotice, setImageNotice] = useState('');
-  const [sandboxEnabled, setSandboxEnabled] = useState(() => chatService.getSecuritySettings().sandboxEnabled);
-  const [guardrailsEnabled, setGuardrailsEnabled] = useState(() => chatService.getSecuritySettings().guardrailsEnabled);
   const fileInputRef = useRef(null);
-  const popoverRef = useRef(null);
 
   useEffect(() => {
     return providerService.subscribe(() => {
@@ -49,22 +43,6 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
       setConfiguredProviders(providerService.getConfiguredProviders());
     });
   }, []);
-
-  const toggleSandbox = () => {
-    setSandboxEnabled((prev) => {
-      const next = !prev;
-      chatService.setSecuritySettings({ sandboxEnabled: next });
-      return next;
-    });
-  };
-
-  const toggleGuardrails = () => {
-    setGuardrailsEnabled((prev) => {
-      const next = !prev;
-      chatService.setSecuritySettings({ guardrailsEnabled: next });
-      return next;
-    });
-  };
 
   const isRunning = agentStatus === 'running';
   const isPaused = agentStatus === 'paused';
@@ -83,24 +61,6 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
     setActiveProviderId(null);
     setModelSearch('');
   };
-
-  useEffect(() => {
-    if (!isToolsPopoverOpen) return undefined;
-    const handleClickOutside = (e) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target)) {
-        setIsToolsPopoverOpen(false);
-      }
-    };
-    const handleEsc = (e) => {
-      if (e.key === 'Escape') setIsToolsPopoverOpen(false);
-    };
-    window.addEventListener('mousedown', handleClickOutside);
-    window.addEventListener('keydown', handleEsc);
-    return () => {
-      window.removeEventListener('mousedown', handleClickOutside);
-      window.removeEventListener('keydown', handleEsc);
-    };
-  }, [isToolsPopoverOpen]);
 
   useEffect(() => {
     const el = inputRef?.current;
@@ -347,17 +307,24 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
           ref={inputRef}
           id="chat-prompt-input"
           className="prompt-composer__textarea"
-          placeholder="Ask OpenAnchor to analyze files, run tasks, or orchestrate workflows... (Shift+Enter for new line)"
+          placeholder={
+            isLiveAudioOpen
+              ? 'Audio Mode active — speak to the Neural Orb (click mic to exit)'
+              : 'Ask OpenAnchor to analyze files, run tasks, or orchestrate workflows... (Shift+Enter for new line)'
+          }
           rows={2}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          disabled={isRunning && !isPaused}
+          disabled={isLiveAudioOpen || (isRunning && !isPaused)}
         />
 
         <div className="prompt-composer__toolbar">
-          <div className="prompt-composer__tools">
+          <div
+            className="prompt-composer__tools"
+            style={isLiveAudioOpen ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+          >
             {/* Attachment Button */}
             <input
               type="file"
@@ -381,100 +348,6 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
               <Paperclip size={16} />
             </button>
 
-            {/* Tools Selector Popover Toggle */}
-            <div style={{ position: 'relative' }} ref={popoverRef}>
-              <button
-                type="button"
-                className={`prompt-composer__tool-badge ${isToolsPopoverOpen ? 'prompt-composer__tool-badge--active' : ''}`}
-                onClick={() => setIsToolsPopoverOpen(!isToolsPopoverOpen)}
-                title="Configure Agent Tools"
-                id="prompt-tools-selector-btn"
-              >
-                <Wrench size={13} />
-                <span>Tools ({activeTools.length})</span>
-              </button>
-
-              {isToolsPopoverOpen && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: 'calc(100% + 8px)',
-                    left: 0,
-                    width: '295px',
-                    maxHeight: 'min(360px, 55vh)',
-                    backgroundColor: 'var(--bg-secondary)',
-                    border: '1px solid var(--border-default)',
-                    borderRadius: 'var(--radius-lg)',
-                    boxShadow: 'var(--shadow-lg)',
-                    padding: '10px',
-                    zIndex: 50,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '6px'
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      color: 'var(--text-muted)',
-                      textTransform: 'uppercase',
-                      padding: '4px 6px',
-                      flexShrink: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between'
-                    }}
-                  >
-                    <span>Available Agent Tools</span>
-                    <span>{activeTools.length}/{BUILTIN_TOOLS.length}</span>
-                  </div>
-                  <div
-                    style={{
-                      overflowY: 'auto',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '4px',
-                      paddingRight: '2px'
-                    }}
-                  >
-                    {BUILTIN_TOOLS.map((tool) => {
-                      const isSelected = activeTools.includes(tool.id);
-                      return (
-                        <button
-                          key={tool.id}
-                          type="button"
-                          onClick={() => toggleTool(tool.id)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: '8px',
-                            padding: '7px 8px',
-                            borderRadius: 'var(--radius-md)',
-                            backgroundColor: isSelected ? 'var(--bg-tertiary)' : 'transparent',
-                            border: isSelected ? '1px solid var(--border-default)' : '1px solid transparent',
-                            cursor: 'pointer',
-                            fontSize: '12px',
-                            textAlign: 'left',
-                            width: '100%'
-                          }}
-                        >
-                          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                            <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{tool.name}</span>
-                            <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', lineHeight: 1.35 }}>
-                              {tool.description}
-                            </span>
-                          </div>
-                          {isSelected && <Check size={14} color="var(--accent-cyan)" style={{ flexShrink: 0 }} />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
             <button
               type="button"
               className="prompt-composer__tool-badge"
@@ -487,39 +360,6 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
               <ChevronDown size={11} />
             </button>
 
-            {/* Sandbox iPhone-style Toggle */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={sandboxEnabled}
-              onClick={toggleSandbox}
-              className={`prompt-composer__ios-toggle ${sandboxEnabled ? 'prompt-composer__ios-toggle--on' : ''}`}
-              title={`Sandbox ${sandboxEnabled ? 'ON' : 'OFF'} (isolate shell commands in Docker sandbox)`}
-              id="prompt-sandbox-toggle"
-            >
-              <Box size={12} style={{ color: sandboxEnabled ? '#34c759' : 'var(--text-muted)' }} />
-              <span>Sandbox</span>
-              <span className={`ios-switch ${sandboxEnabled ? 'ios-switch--on' : ''}`}>
-                <span className="ios-switch__thumb" />
-              </span>
-            </button>
-
-            {/* Guardrails iPhone-style Toggle */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={guardrailsEnabled}
-              onClick={toggleGuardrails}
-              className={`prompt-composer__ios-toggle ${guardrailsEnabled ? 'prompt-composer__ios-toggle--on' : ''}`}
-              title={`Guardrails ${guardrailsEnabled ? 'ON' : 'OFF'} (pre/post safety checks & output redaction)`}
-              id="prompt-guardrails-toggle"
-            >
-              <Shield size={12} style={{ color: guardrailsEnabled ? '#34c759' : 'var(--text-muted)' }} />
-              <span>Guardrails</span>
-              <span className={`ios-switch ${guardrailsEnabled ? 'ios-switch--on' : ''}`}>
-                <span className="ios-switch__thumb" />
-              </span>
-            </button>
           </div>
 
           {/* Right Action: Single Stop / Send / Mic Button (ChatGPT-style) */}
@@ -548,20 +388,38 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                 <ArrowUp size={17} />
               </button>
             ) : (
-              <button
-                type="button"
-                id="prompt-live-audio-btn"
-                className="prompt-composer__send-btn"
-                onClick={openLiveAudio}
-                title="Launch Live Voice Mode"
-                aria-label="Launch Live Voice Mode"
-              >
-                <Mic size={17} />
-              </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <button
+                  type="button"
+                  id="prompt-audio-settings-btn"
+                  className="prompt-composer__icon-btn"
+                  onClick={() => setIsAudioSettingsOpen(true)}
+                  title="Audio Mode Settings (Voice, Microphone, Sensitivity)"
+                  aria-label="Audio Mode Settings"
+                >
+                  <SlidersHorizontal size={15} />
+                </button>
+                <button
+                  type="button"
+                  id="prompt-live-audio-btn"
+                  className="prompt-composer__send-btn"
+                  style={isLiveAudioOpen ? { backgroundColor: '#ef4444', color: '#ffffff' } : undefined}
+                  onClick={isLiveAudioOpen ? closeLiveAudio : openLiveAudio}
+                  title={isLiveAudioOpen ? 'Stop Audio Mode' : 'Start Audio Mode'}
+                  aria-label={isLiveAudioOpen ? 'Stop Audio Mode' : 'Start Audio Mode'}
+                >
+                  {isLiveAudioOpen ? <MicOff size={17} /> : <Mic size={17} />}
+                </button>
+              </div>
             )}
           </div>
         </div>
       </div>
+
+      <AudioSettingsModal
+        isOpen={isAudioSettingsOpen}
+        onClose={() => setIsAudioSettingsOpen(false)}
+      />
 
       {/* Model Selection Modal */}
       <Modal

@@ -125,6 +125,42 @@ const SENSITIVE_PATTERNS = [
     severity: Severity.CRITICAL
   },
   {
+    regex: /\bnvapi-[A-Za-z0-9_-]{20,}/g,
+    name: 'nvidia_api_key',
+    replacement: '[REDACTED_NVIDIA_KEY]',
+    severity: Severity.CRITICAL
+  },
+  {
+    regex: /\bAIza[0-9A-Za-z_-]{35}\b/g,
+    name: 'google_api_key',
+    replacement: '[REDACTED_GOOGLE_KEY]',
+    severity: Severity.CRITICAL
+  },
+  {
+    regex: /\bxox[abpr]-[A-Za-z0-9-]{10,}/g,
+    name: 'slack_token',
+    replacement: '[REDACTED_SLACK_TOKEN]',
+    severity: Severity.CRITICAL
+  },
+  {
+    regex: /\b\d{8,10}:AA[A-Za-z0-9_-]{30,}/g,
+    name: 'telegram_bot_token',
+    replacement: '[REDACTED_TELEGRAM_TOKEN]',
+    severity: Severity.CRITICAL
+  },
+  {
+    regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+    name: 'jwt_token',
+    replacement: '[REDACTED_JWT]',
+    severity: Severity.HIGH
+  },
+  {
+    regex: /\b((?:password|passcode|pin|otp|verification\s*code|secret|api[_-]?key|access[_-]?token)\s*(?::|=|is)\s*)([^\s,;'"`]{4,})/gi,
+    name: 'labelled_secret',
+    replacement: '$1[REDACTED_SECRET]',
+    severity: Severity.HIGH
+  },
+  {
     regex: /gh[pousr]_[a-zA-Z0-9]{36,}/g,
     name: 'github_token',
     replacement: '[REDACTED_GITHUB_TOKEN]',
@@ -455,6 +491,17 @@ function detectSensitiveData(text) {
   return findings;
 }
 
+function getEnvSecretValues() {
+  const secrets = [];
+  for (const [k, v] of Object.entries(process.env || {})) {
+    if (typeof v !== 'string' || v.length < 8) continue;
+    if (/(?:KEY|SECRET|TOKEN|PASSWORD|PASS|CREDENTIAL|AUTH)/i.test(k)) {
+      secrets.push(v);
+    }
+  }
+  return secrets;
+}
+
 /**
  * Mask sensitive data (keys, tokens, credentials, PII) in text
  * @param {string} text - Text to sanitize
@@ -463,13 +510,51 @@ function detectSensitiveData(text) {
  */
 function maskSensitiveData(text, options = {}) {
   if (typeof text !== 'string') return text;
+  const { redactEmails = true, redactEnvSecrets = true } = options;
   let sanitized = text;
 
   for (const pattern of SENSITIVE_PATTERNS) {
+    if (!redactEmails && pattern.name === 'email_address') continue;
     sanitized = sanitized.replace(pattern.regex, pattern.replacement);
   }
 
+  if (redactEnvSecrets) {
+    for (const secretVal of getEnvSecretValues()) {
+      if (sanitized.includes(secretVal)) {
+        sanitized = sanitized.split(secretVal).join('[REDACTED_ENV_SECRET]');
+      }
+    }
+  }
+
   return sanitized;
+}
+
+/**
+ * Recursively redact sensitive data across strings, arrays, and plain objects.
+ */
+function redactDeep(value, options = {}, seen = new WeakSet(), depth = 0) {
+  if (depth > 16 || value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    return maskSensitiveData(value, { redactEmails: false, redactEnvSecrets: true, ...options });
+  }
+  if (typeof value !== 'object') return value;
+  if (Buffer.isBuffer(value)) return value;
+  if (seen.has(value)) return '[Circular]';
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((item) => redactDeep(item, options, seen, depth + 1));
+  }
+
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (/(?:password|secret|token|apiKey|appPassword|privateKey)/i.test(k) && typeof v === 'string' && v.length > 0) {
+      out[k] = '[REDACTED_FIELD]';
+    } else {
+      out[k] = redactDeep(v, options, seen, depth + 1);
+    }
+  }
+  return out;
 }
 
 /**
@@ -579,6 +664,7 @@ module.exports = {
   validateToolExecution,
   validateOutput,
   maskSensitiveData,
+  redactDeep,
   detectSensitiveData,
   GuardrailEngine,
   // Default singleton instance

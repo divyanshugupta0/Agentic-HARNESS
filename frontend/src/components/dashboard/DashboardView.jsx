@@ -94,7 +94,7 @@ export function DashboardView() {
         id: 'research-agent',
         name: 'Research Assistant',
         role: 'Primary Orchestrator',
-        desc: 'Decomposes goals, manages multi-turn context, and coordinates sandboxed tools.',
+        desc: 'Decomposes goals, manages multi-turn context, and coordinates available tools.',
         status: isRunning ? 'running' : isPaused ? 'paused' : hasCompletedAny ? 'completed' : 'idle',
         icon: Bot,
         tags: [activeModelObj.name, 'IPC Bridge']
@@ -109,10 +109,10 @@ export function DashboardView() {
         tags: [activeModelObj.tag, `${activeModelObj.context} ctx`]
       },
       {
-        id: 'tool-sandbox',
-        name: 'Tool Sandbox Executor',
-        role: 'Allowlisted Runtime',
-        desc: 'Executes filesystem, terminal, and HTTP calls within strict Electron boundaries.',
+        id: 'tool-executor',
+        name: 'Tool Executor',
+        role: 'Direct Runtime',
+        desc: 'Runs filesystem, terminal, HTTP, browser, and desktop actions.',
         status: isRunning ? 'running' : activeTools.length > 0 ? 'active' : 'idle',
         icon: Terminal,
         tags: activeTools.length > 0 ? activeTools : ['No tools active']
@@ -209,7 +209,7 @@ export function DashboardView() {
             </h1>
             <p className="platform-subtitle">
               Orchestrate autonomous missions with <strong>{activeModelObj.name}</strong> across{' '}
-              <strong>{activeTools.length}</strong> sandboxed tools and{' '}
+              <strong>{activeTools.length}</strong> active tools and{' '}
               <strong>{enabledPluginsCount}</strong> active marketplace extensions.
             </p>
           </div>
@@ -310,7 +310,7 @@ export function DashboardView() {
             <div className="stat-card__value">{stats.totalSteps}</div>
             <div className="stat-card__meta">
               <span>{activeTools.length} / {BUILTIN_TOOLS.length} tools armed</span>
-              <span>Sandbox active</span>
+              <span>All tools enabled</span>
             </div>
           </div>
 

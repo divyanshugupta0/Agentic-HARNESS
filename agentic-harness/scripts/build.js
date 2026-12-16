@@ -1,5 +1,5 @@
 // Production build script for Agentic Harness Desktop
-const { execFileSync, execSync } = require('child_process');
+const { execSync } = require('child_process');
 const { createRequire } = require('node:module');
 const path = require('path');
 const fs = require('fs');
@@ -22,35 +22,8 @@ const firebaseEnvKeys = [
 ];
 
 try {
-  const pythonCommand = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-  const ttsScript = path.join(__dirname, '..', 'src', 'tools', 'audio', 'synthesize_neural.py');
-  const ttsOutputDir = path.join(__dirname, '..', 'build', 'tts');
-  const ttsWorkDir = path.join(__dirname, '..', 'build', 'tts-work');
-
-  console.log('Bundling the standalone neural speech synthesizer...');
-  try {
-    execFileSync(pythonCommand, ['-c', 'import edge_tts, PyInstaller'], { stdio: 'ignore' });
-  } catch {
-    throw new Error(
-      'Bundled natural speech requires Python with edge-tts and PyInstaller. ' +
-      'Install the pinned build dependencies with: python -m pip install -r scripts/requirements-tts-build.txt'
-    );
-  }
-  fs.mkdirSync(ttsOutputDir, { recursive: true });
-  fs.mkdirSync(ttsWorkDir, { recursive: true });
-  execFileSync(pythonCommand, [
-    '-m', 'PyInstaller',
-    '--noconfirm',
-    '--clean',
-    '--onefile',
-    '--name', 'synthesize_neural',
-    '--distpath', ttsOutputDir,
-    '--workpath', ttsWorkDir,
-    '--specpath', ttsWorkDir,
-    ttsScript
-  ], { stdio: 'inherit' });
-
-  // 1. Build Vite frontend bundle
+  // Build the Vite frontend bundle. Local Kokoro is launched from its unpacked
+  // Python worker by the desktop app; no cloud TTS executable is bundled.
   const frontendDir = path.resolve(__dirname, '../../frontend');
   if (fs.existsSync(frontendDir)) {
     console.log('Building Vite React production frontend...');

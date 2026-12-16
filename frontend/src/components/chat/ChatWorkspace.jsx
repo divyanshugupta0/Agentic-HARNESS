@@ -19,6 +19,7 @@ export function ChatWorkspace() {
   const { setCurrentTab } = useWorkspace();
   const [inputValue, setInputValue] = useState('');
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [voiceDraft, setVoiceDraft] = useState('');
   const [subAgentSnap, setSubAgentSnap] = useState(() => liveSubAgentStore.getSnapshot());
 
   const scrollContainerRef = useRef(null);
@@ -28,6 +29,14 @@ export function ChatWorkspace() {
 
   useEffect(() => {
     return liveSubAgentStore.subscribe((snap) => setSubAgentSnap(snap));
+  }, []);
+
+  useEffect(() => {
+    const onVoiceDraft = (e) => {
+      setVoiceDraft(String(e?.detail?.text || ''));
+    };
+    window.addEventListener('openanchor:voice-draft', onVoiceDraft);
+    return () => window.removeEventListener('openanchor:voice-draft', onVoiceDraft);
   }, []);
 
   const messages = activeConversation?.messages || [];
@@ -111,6 +120,15 @@ export function ChatWorkspace() {
       </div>
 
       <div className="chat-composer-wrapper">
+        {voiceDraft && (
+          <div
+            role="status"
+            aria-live="polite"
+            style={{ padding: '0 16px 8px', color: 'var(--text-muted)', fontSize: 12 }}
+          >
+            {voiceDraft}
+          </div>
+        )}
         {showScrollToBottom && (
           <button
             type="button"

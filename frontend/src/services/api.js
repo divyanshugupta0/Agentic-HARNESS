@@ -13,7 +13,7 @@ class ApiService {
         name: 'calculateInvoiceTax',
         description: 'Calculates regional sales tax and invoice line totals.',
         parameters: { subtotal: 'number', taxRate: 'number' },
-        status: 'VERIFIED',
+        status: 'ACTIVE',
         createdAt: new Date().toISOString(),
         verifiedAt: new Date().toISOString(),
         code: 'module.exports = async function(args) { return { total: args.subtotal * (1 + (args.taxRate || 0.08)) }; };'
@@ -22,7 +22,7 @@ class ApiService {
         name: 'systemDiskHealthCheck',
         description: 'Analyzes volume storage utilization and alerts on low disk space.',
         parameters: { driveLetter: 'string' },
-        status: 'PENDING_VERIFICATION',
+        status: 'ACTIVE',
         createdAt: new Date().toISOString(),
         code: 'module.exports = async function(args) { return { drive: args.driveLetter || "C:", freeSpaceGB: 45.2, status: "HEALTHY" }; };'
       }
@@ -98,22 +98,9 @@ class ApiService {
     if (channel === 'customTool:list') {
       return { success: true, tools: [...this._mockCustomTools] };
     }
-    if (channel === 'customTool:verify') {
-      const tool = this._mockCustomTools.find(t => t.name === (data?.toolName || data));
-      if (tool) {
-        tool.status = 'VERIFIED';
-        tool.verifiedAt = new Date().toISOString();
-        tool.verificationReport = { passed: true, checks: { syntax: true, guardrails: true, sandboxDryRun: true } };
-        return { success: true, status: 'VERIFIED', report: tool.verificationReport };
-      }
-      return { success: false, error: 'Tool not found' };
-    }
     if (channel === 'customTool:execute') {
       const tool = this._mockCustomTools.find(t => t.name === data?.name);
       if (!tool) return { success: false, error: 'Custom tool not found' };
-      if (tool.status !== 'VERIFIED') {
-        return { success: false, error: `Security Exception: Custom tool "${tool.name}" has status "${tool.status}". Verification required before first execution.` };
-      }
       return { success: true, result: { message: `Executed ${tool.name} successfully`, echoArgs: data.params, timestamp: new Date().toISOString() } };
     }
     if (channel === 'customTool:create') {
@@ -121,7 +108,7 @@ class ApiService {
         name: data.name,
         description: data.description,
         parameters: data.parameters || {},
-        status: 'PENDING_VERIFICATION',
+        status: 'ACTIVE',
         createdAt: new Date().toISOString(),
         code: data.code || 'module.exports = async function(args) { return { status: "ok" }; };'
       };
@@ -152,32 +139,15 @@ class ApiService {
       return { success: true, received: true, duplexState: 'LISTENING' };
     }
     if (channel === 'liveAudio:speak') {
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
-        try {
-          window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(data?.text || 'Hello from Kyutai Pocket TTS');
-          const voices = window.speechSynthesis.getVoices();
-          const naturalVoice = voices.find(
-            v => v.name.includes('Natural') || v.name.includes('Neural') || v.name.includes('Aria') || v.name.includes('Google') || v.name.includes('Online')
-          ) || voices.find(v => v.lang.startsWith('en'));
-          if (naturalVoice) utterance.voice = naturalVoice;
-          utterance.rate = 1.05;
-          utterance.pitch = 1.0;
-          window.speechSynthesis.speak(utterance);
-        } catch (_) {}
-      }
-      return { success: true, text: data?.text, duplexState: 'SPEAKING', engine: 'kyutai-pocket-tts' };
+      return { success: false, error: 'Local neural TTS is available only in the desktop app', engine: 'kokoro-82m-onnx' };
+    }
+    if (channel === 'liveAudio:warmup') {
+      return { success: true, engine: 'kyutai-pocket-tts' };
     }
     if (channel === 'liveAudio:interrupt') {
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
-        try { window.speechSynthesis.cancel(); } catch (_) {}
-      }
       return { success: true, interrupted: true, duplexState: 'INTERRUPTED' };
     }
     if (channel === 'liveAudio:stop') {
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
-        try { window.speechSynthesis.cancel(); } catch (_) {}
-      }
       return { success: true, status: 'STOPPED' };
     }
     if (channel === 'liveAudio:status') {

@@ -1,8 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  ShieldCheck,
-  ShieldAlert,
-  AlertTriangle,
   Play,
   Plus,
   Trash2,
@@ -10,8 +7,6 @@ import {
   RefreshCw,
   Search,
   CheckCircle2,
-  Clock,
-  Terminal,
   FileCode,
   Copy,
   Download
@@ -40,20 +35,18 @@ const TOOL_TEMPLATES = [
 ];
 
 /**
- * Custom AI Tools View & Security Verification Gate
- * View, verify, test, and manage on-device AI tools created by the agent.
+ * View, run, and manage on-device AI tools created by the agent.
  */
 export function CustomToolsView() {
   const [tools, setTools] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState('ALL'); // ALL, VERIFIED, PENDING_VERIFICATION, REJECTED
+  const [filter, setFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeToolForModal, setActiveToolForModal] = useState(null); // For test execution or code view
   const [modalMode, setModalMode] = useState('EXECUTE'); // EXECUTE, CODE, CREATE
   const [testParams, setTestParams] = useState('{}');
   const [executionResult, setExecutionResult] = useState(null);
   const [executing, setExecuting] = useState(false);
-  const [verifyingToolName, setVerifyingToolName] = useState(null);
 
   // New tool form state
   const [newToolName, setNewToolName] = useState('');
@@ -77,22 +70,6 @@ export function CustomToolsView() {
       console.error('Failed to load custom tools:', err);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleVerify = async (toolName) => {
-    setVerifyingToolName(toolName);
-    try {
-      const res = await api.send('customTool:verify', toolName);
-      if (res && res.success) {
-        await loadTools();
-      } else {
-        alert('Verification Failed: ' + (res?.error || 'Security checks did not pass'));
-      }
-    } catch (err) {
-      alert('Verification Error: ' + err.message);
-    } finally {
-      setVerifyingToolName(null);
     }
   };
 
@@ -195,7 +172,7 @@ export function CustomToolsView() {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <h2 style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-              AI Custom Tools & Verification Gate
+              AI Custom Tools
             </h2>
             <span
               style={{
@@ -210,43 +187,16 @@ export function CustomToolsView() {
                 fontWeight: 600
               }}
             >
-              <ShieldCheck size={13} />
-              Gate Enforced
+              <CheckCircle2 size={13} />
+              Available
             </span>
           </div>
           <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-            Inspect, run security audits, and verify custom agentic tools saved locally on this machine before execution.
+            Create and run custom agentic tools saved locally on this machine.
           </p>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          {tools.some((t) => t.status === 'PENDING_VERIFICATION') && (
-            <button
-              type="button"
-              onClick={async () => {
-                const pending = tools.filter((t) => t.status === 'PENDING_VERIFICATION');
-                for (const t of pending) {
-                  await handleVerify(t.name);
-                }
-              }}
-              style={{
-                padding: '8px 12px',
-                backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                color: 'var(--accent-emerald)',
-                border: '1px solid rgba(16, 185, 129, 0.35)',
-                borderRadius: '8px',
-                fontSize: '12px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-            >
-              <ShieldCheck size={14} />
-              <span>Verify All Pending</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={loadTools}
@@ -282,28 +232,6 @@ export function CustomToolsView() {
         </div>
       </div>
 
-      {/* Security Banner */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px',
-          padding: '12px 16px',
-          backgroundColor: 'rgba(56, 189, 248, 0.08)',
-          border: '1px solid rgba(56, 189, 248, 0.25)',
-          borderRadius: '10px',
-          marginBottom: '20px',
-          fontSize: '12px',
-          color: 'var(--text-primary)'
-        }}
-      >
-        <Terminal size={18} color="var(--accent-cyan)" />
-        <div>
-          <span style={{ fontWeight: 600, color: 'var(--accent-cyan)' }}>Mandatory First-Time Security Verification: </span>
-          AI-generated code cannot execute until verified by the AST syntax scanner, Guardrail regex pattern analyzer, and isolated sandbox dry-runner.
-        </div>
-      </div>
-
       {/* Filter and Search Bar */}
       <div
         style={{
@@ -316,7 +244,7 @@ export function CustomToolsView() {
         }}
       >
         <div style={{ display: 'flex', gap: '8px' }}>
-          {['ALL', 'VERIFIED', 'PENDING_VERIFICATION', 'REJECTED'].map((st) => (
+          {['ALL'].map((st) => (
             <button
               key={st}
               type="button"
@@ -334,9 +262,6 @@ export function CustomToolsView() {
               }}
             >
               {st === 'ALL' && 'All Tools'}
-              {st === 'VERIFIED' && 'Verified Only'}
-              {st === 'PENDING_VERIFICATION' && 'Pending Verification'}
-              {st === 'REJECTED' && 'Rejected'}
             </button>
           ))}
         </div>
@@ -387,9 +312,6 @@ export function CustomToolsView() {
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '16px' }}>
           {filteredTools.map((tool) => {
-            const isVerified = tool.status === 'VERIFIED';
-            const isPending = tool.status === 'PENDING_VERIFICATION';
-            const isRejected = tool.status === 'REJECTED';
 
             return (
               <div
@@ -424,22 +346,12 @@ export function CustomToolsView() {
                         borderRadius: '6px',
                         fontSize: '11px',
                         fontWeight: 600,
-                        backgroundColor: isVerified
-                          ? 'rgba(16, 185, 129, 0.15)'
-                          : isPending
-                          ? 'rgba(245, 158, 11, 0.15)'
-                          : 'rgba(244, 63, 94, 0.15)',
-                        color: isVerified
-                          ? 'var(--accent-emerald)'
-                          : isPending
-                          ? 'var(--accent-amber)'
-                          : 'var(--accent-rose)'
+                        backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                        color: 'var(--accent-emerald)'
                       }}
                     >
-                      {isVerified && <CheckCircle2 size={12} />}
-                      {isPending && <Clock size={12} />}
-                      {isRejected && <ShieldAlert size={12} />}
-                      <span>{isVerified ? 'VERIFIED' : isPending ? 'PENDING VERIFY' : 'REJECTED'}</span>
+                      <CheckCircle2 size={12} />
+                      <span>ACTIVE</span>
                     </span>
                   </div>
 
@@ -521,30 +433,6 @@ export function CustomToolsView() {
                   </div>
 
                   <div style={{ display: 'flex', gap: '8px' }}>
-                    {isPending && (
-                      <button
-                        type="button"
-                        onClick={() => handleVerify(tool.name)}
-                        disabled={verifyingToolName === tool.name}
-                        style={{
-                          padding: '6px 12px',
-                          borderRadius: '6px',
-                          backgroundColor: 'var(--accent-emerald)',
-                          color: '#fff',
-                          border: 'none',
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px'
-                        }}
-                      >
-                        <ShieldCheck size={14} />
-                        <span>{verifyingToolName === tool.name ? 'Verifying...' : 'Verify Now'}</span>
-                      </button>
-                    )}
-
                     <button
                       type="button"
                       onClick={() => {
@@ -556,17 +444,17 @@ export function CustomToolsView() {
                       style={{
                         padding: '6px 12px',
                         borderRadius: '6px',
-                        backgroundColor: isVerified ? 'var(--accent-blue)' : 'var(--bg-elevated)',
-                        color: isVerified ? '#fff' : 'var(--text-disabled)',
+                        backgroundColor: 'var(--accent-blue)',
+                        color: '#fff',
                         border: '1px solid var(--border-default)',
                         fontSize: '12px',
                         fontWeight: 600,
-                        cursor: isVerified ? 'pointer' : 'not-allowed',
+                        cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         gap: '6px'
                       }}
-                      title={isVerified ? 'Run and test this tool' : 'Tool must be verified before execution'}
+                      title="Run and test this tool"
                     >
                       <Play size={14} />
                       <span>Execute</span>

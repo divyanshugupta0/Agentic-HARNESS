@@ -22,30 +22,28 @@ const INITIAL_PLUGINS = [
     id: 'plugin-fs',
     name: 'File System Engine',
     category: 'File Management',
-    description: 'Sandboxed local file system reader, writer, and diff analyzer with workspace isolation.',
+    description: 'Local file system reader, writer, and diff analyzer.',
     icon: 'FolderKanban',
     version: '1.2.0',
     installed: true,
     enabled: true,
     author: 'Agentic Core Team',
     config: {
-      sandboxPath: './workspace',
       maxFileSizeMB: 25,
       allowWrite: true
     }
   },
   {
     id: 'plugin-shell',
-    name: 'Terminal & Command Sandbox',
+    name: 'Terminal & Command Runner',
     category: 'Developer Tools',
-    description: 'Execute allowlisted terminal and CLI commands within safety sandboxes with execution bounds.',
+    description: 'Execute terminal and CLI commands with configurable timeouts.',
     icon: 'Terminal',
     version: '1.0.4',
     installed: true,
     enabled: true,
     author: 'Agentic Core Team',
     config: {
-      allowedCommands: ['npm', 'git', 'node', 'ls', 'dir', 'echo'],
       timeoutMs: 30000
     }
   },

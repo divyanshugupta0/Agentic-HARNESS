@@ -2,13 +2,14 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { chatService } from '../services/chatService';
 import { api } from '../services/api';
 import { providerService } from '../services/providerService';
-
-const ACTIVE_TOOLS_STORAGE_KEY = 'agentic_harness_active_tools';
-const DEFAULT_ACTIVE_TOOLS = ['projectTool', 'fsTool', 'shellTool', 'httpTool', 'robot', 'ghost', 'windowsOperator'];
+import { useWorkspace } from '../hooks/useWorkspace';
+import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools';
 
 const ChatContext = createContext(null);
 
 export function ChatProvider({ children }) {
+  const workspace = useWorkspace();
+  const isLiveAudioOpen = Boolean(workspace?.isLiveAudioOpen);
   const [conversations, setConversations] = useState(() => chatService.getConversations());
   const [activeConversationId, setActiveConversationId] = useState(() => chatService.getActiveConversation()?.id || null);
   const [selectedModel, setSelectedModel] = useState(() => {
@@ -17,21 +18,7 @@ export function ChatProvider({ children }) {
     const models = providerService.getAvailableModels();
     return models[0]?.id || null;
   });
-  const [activeTools, setActiveTools] = useState(() => {
-    try {
-      const stored = localStorage.getItem(ACTIVE_TOOLS_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          // Enable background window automation for existing installs as well.
-          const migrated = parsed.includes('ghost') ? parsed : [...parsed, 'ghost'];
-          if (migrated !== parsed) localStorage.setItem(ACTIVE_TOOLS_STORAGE_KEY, JSON.stringify(migrated));
-          return migrated;
-        }
-      }
-    } catch (_) {}
-    return DEFAULT_ACTIVE_TOOLS;
-  });
+  const activeTools = DEFAULT_ACTIVE_TOOLS;
   const [agentStatus, setAgentStatus] = useState('idle'); // 'idle' | 'running' | 'paused' | 'stopped'
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -64,7 +51,7 @@ export function ChatProvider({ children }) {
     const unsubPipStop = api.on('pip:stop-agent', () => {
       chatService.abortActiveRun();
       setAgentStatus('stopped');
-      api.send('agent:stop').catch(() => {});
+      api.send('agent:stop').catch(() => { });
     });
     const unsubPipPrompt = api.on('pip:send-prompt', (text) => {
       const clean = typeof text === 'string' ? text.trim() : '';
@@ -83,11 +70,18 @@ export function ChatProvider({ children }) {
       sendMessage(clean);
     });
 
+    const unsubOrbWake = api.on('orb:wake', () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('openanchor:orb-wake'));
+      }
+    });
+
     return () => {
       if (typeof unsubLog === 'function') unsubLog();
       if (typeof unsubResult === 'function') unsubResult();
       if (typeof unsubPipStop === 'function') unsubPipStop();
       if (typeof unsubPipPrompt === 'function') unsubPipPrompt();
+      if (typeof unsubOrbWake === 'function') unsubOrbWake();
     };
   }, []);
 
@@ -133,10 +127,26 @@ export function ChatProvider({ children }) {
       steps: (lastAssistantMsg?.executionSteps || []).slice(-4),
       tokens,
       hasQuestion,
-      questionPrompt: lastAssistantMsg?.questionRequest?.questions?.[0]?.question || ''
-    }).catch(() => {});
+      questionPrompt: lastAssistantMsg?.questionRequest?.questions?.[0]?.question || '',
+      audioModeActive: isLiveAudioOpen || Boolean(typeof window !== 'undefined' && window.__openanchorAudioModeActive)
+    }).catch(() => { });
+
+    if (!isLiveAudioOpen && (typeof window === 'undefined' || !window.__openanchorAudioModeActive)) {
+      const orbPhase = !running
+        ? 'idle'
+        : phase === 'thinking'
+          ? 'thinking'
+          : phase === 'tool'
+            ? 'tool'
+            : 'speaking';
+      api.send('orb:state', {
+        phase: orbPhase,
+        statusText: running ? (statusText || orbPhase).toUpperCase() : 'IDLE'
+      }).catch(() => { });
+    }
   }, [
     agentStatus,
+    isLiveAudioOpen,
     selectedModel,
     lastAssistantMsg?.content,
     lastAssistantMsg?.thinking,
@@ -175,20 +185,43 @@ export function ChatProvider({ children }) {
 
   const canUndoFileChange = (undoId) => chatService.canUndoFileChange(undoId);
 
+  const syncLiveTranscriptMessage = ({ id, role = 'user', content = '', isExecuting = false, save = false, remove = false }) => {
+    if (!id) return;
+    let conv = chatService.getActiveConversation();
+    if (remove) {
+      if (!conv) return;
+      conv.messages = conv.messages.filter((m) => m.id !== id);
+      setConversations([...chatService.getConversations()]);
+      return;
+    }
+    if (!conv) {
+      conv = chatService.createNewConversation('Live Voice Chat');
+    }
+    let msg = conv.messages.find((m) => m.id === id);
+    if (!msg) {
+      msg = {
+        id,
+        role,
+        content: String(content || ''),
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        isExecuting: Boolean(isExecuting)
+      };
+      conv.messages.push(msg);
+    } else {
+      msg.content = String(content || '');
+      msg.isExecuting = Boolean(isExecuting);
+    }
+    if (save) {
+      chatService.saveConversations();
+    }
+    setConversations([...chatService.getConversations()]);
+    setActiveConversationId(conv.id);
+  };
+
   const undoFileChange = async (undoId) => {
     const result = await chatService.undoFileChange(undoId);
     setConversations([...chatService.getConversations()]);
     return result;
-  };
-
-  const toggleTool = (toolId) => {
-    setActiveTools((prev) => {
-      const next = prev.includes(toolId) ? prev.filter((id) => id !== toolId) : [...prev, toolId];
-      try {
-        localStorage.setItem(ACTIVE_TOOLS_STORAGE_KEY, JSON.stringify(next));
-      } catch (_) {}
-      return next;
-    });
   };
 
   const sendMessage = async (content, attachments = {}) => {
@@ -198,18 +231,21 @@ export function ChatProvider({ children }) {
 
     setAgentStatus('running');
     try {
-      await chatService.sendMessage(content, {
+      const result = await chatService.sendMessage(content, {
         modelId: selectedModel,
         tools: activeTools,
         images: attachments?.images || [],
         files: attachments?.files || [],
+        onAssistantText: attachments?.onAssistantText,
         onUpdate: () => {
           setConversations([...chatService.getConversations()]);
           setActiveConversationId(chatService.getActiveConversation()?.id || null);
         }
       });
+      return result;
     } catch (err) {
       console.error('Error in agent execution:', err);
+      return null;
     } finally {
       setAgentStatus('idle');
       setConversations([...chatService.getConversations()]);
@@ -220,7 +256,7 @@ export function ChatProvider({ children }) {
   const stopAgent = async () => {
     chatService.abortActiveRun();
     setAgentStatus('stopped');
-    await api.send('agent:stop').catch(() => {});
+    await api.send('agent:stop').catch(() => { });
   };
 
   const pauseAgent = async () => {
@@ -242,7 +278,6 @@ export function ChatProvider({ children }) {
         selectedModel,
         setSelectedModel,
         activeTools,
-        toggleTool,
         agentStatus,
         sendMessage,
         stopAgent,
@@ -254,6 +289,7 @@ export function ChatProvider({ children }) {
         renameConversation,
         canUndoFileChange,
         undoFileChange,
+        syncLiveTranscriptMessage,
         searchQuery,
         setSearchQuery
       }}

@@ -6,7 +6,7 @@
 
 const zlib = require('node:zlib');
 
-const OPENAI_COMPATIBLE_TYPES = new Set(['openai', 'deepseek', 'openrouter', 'groq', 'custom']);
+const OPENAI_COMPATIBLE_TYPES = new Set(['openai', 'deepseek', 'openrouter', 'groq', 'nvidia', 'custom']);
 
 function extractPdfTextFromBase64(b64) {
   try {
@@ -63,7 +63,8 @@ const DEFAULT_BASE_URLS = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
   ollama: 'http://localhost:11434',
   openrouter: 'https://openrouter.ai/api/v1',
-  groq: 'https://api.groq.com/openai/v1'
+  groq: 'https://api.groq.com/openai/v1',
+  nvidia: 'https://integrate.api.nvidia.com/v1'
 };
 
 function normalizeBaseUrl(baseURL, type) {
@@ -207,10 +208,20 @@ function buildTargetRequest({ provider, model, messages, audio, images, files })
       headers: { 'Content-Type': 'application/json' },
       body: {
         model: modelId,
-        messages: messages.map((m) => ({
-          role: m.role,
-          content: String(m.content || '')
-        })),
+        messages: messages.map((m, idx, arr) => {
+          const isLastUser = idx === arr.length - 1 && m.role !== 'assistant';
+          const imagesForMessage = isLastUser
+            ? validImages
+                .map((img) => img.data || img.dataUrl || '')
+                .map((data) => data.includes(',') ? data.slice(data.indexOf(',') + 1) : data)
+                .filter(Boolean)
+            : [];
+          return {
+            role: m.role,
+            content: String(m.content || ''),
+            ...(imagesForMessage.length > 0 ? { images: imagesForMessage } : {})
+          };
+        }),
         stream: false
       }
     };

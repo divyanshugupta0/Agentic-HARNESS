@@ -9,8 +9,8 @@ const STARTER_SUGGESTIONS = [
     icon: Search,
     category: 'Architecture',
     title: 'Research a topic',
-    desc: 'Synthesize insights on autonomous agents, tool sandboxing, and local LLMs.',
-    prompt: 'Research the best architectural patterns for local desktop AI agent tool sandboxing and synthesize findings.'
+    desc: 'Synthesize insights on autonomous agents, desktop tools, and local LLMs.',
+    prompt: 'Research the best architectural patterns for local desktop AI agents and synthesize findings.'
   },
   {
     icon: Globe,
@@ -61,7 +61,7 @@ export function ChatWelcome({ onSelectSuggestion }) {
           {isAuthenticated && user?.name ? `Welcome back, ${user.name}` : 'Agent Workspace'}
         </h1>
         <p className="chat-welcome__subtitle">
-          Local-first autonomous runtime for reasoning, code analysis, and sandboxed tool execution.
+          Local-first autonomous runtime for reasoning, code analysis, and direct tool execution.
           Describe your mission below or start from a template.
         </p>
       </div>

@@ -38,7 +38,10 @@ function createApp({ config, passport, sessionStore, users, desktopAuth, updater
       httpOnly: true,
       secure: config.isProduction || config.sameSite === 'none',
       sameSite: config.sameSite,
-      maxAge: 8 * 60 * 60 * 1000
+      // Keep the desktop sign-in alive across normal app restarts. The prior
+      // eight-hour cookie lifetime forced users to authenticate again after
+      // leaving the app closed overnight.
+      maxAge: 30 * 24 * 60 * 60 * 1000
     }
   }));
   app.get('/health', (_req, res) => {

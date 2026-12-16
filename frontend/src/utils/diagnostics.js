@@ -85,7 +85,7 @@ export function createDiagnostic(error, context = {}) {
       category: ERROR_CATEGORIES.TOOL_EXECUTION_FAILURE,
       title: 'Tool Execution Failure',
       message: cleanMessage || 'The requested tool could not complete the operation. Review the execution details.',
-      suggestion: 'Check file path permissions and ensure the operation conforms to local sandboxing rules.',
+      suggestion: 'Check the execution details and confirm the requested file or command is available.',
       actionLabel: 'Review Details',
       actionKey: 'expand-details',
       technicalDetails: cleanMessage

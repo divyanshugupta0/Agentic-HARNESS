@@ -1,28 +1,17 @@
 /**
  * Agentic Harness - Shell & Terminal Execution Tool
- * Executes CLI commands with allowlisting, Guardrails validation,
- * and optional Docker sandboxing.
+ * Executes local CLI commands and manages processes.
  */
 
-const { exec, spawn } = require('child_process');
+const { exec } = require('child_process');
 const fs = require('fs');
-const { validateCommand } = require('../../Guardrails/guardrails');
-const { AgentSandbox, isDockerAvailable } = require('../../SandBox/sandbox');
-
-const DEFAULT_ALLOWLIST = [
-  'node', 'npm', 'git', 'echo', 'cat', 'ls', 'dir', 'type',
-  'find', 'grep', 'where', 'which', 'whoami', 'pwd', 'mkdir'
-];
 
 /**
  * Execute a shell command with security validation
  * @param {string} cmd - Command string
  * @param {Object} [options]
- * @param {Array<string>} [options.allowlist] - Permitted binary allowlist
  * @param {number} [options.timeoutMs=30000] - Execution timeout
  * @param {string} [options.cwd] - Working directory
- * @param {boolean} [options.sandboxed=false] - Whether to force Docker sandbox
- * @param {boolean} [options.strictAllowlist=false] - Disallow commands not on allowlist
  * @returns {Promise<{ stdout: string, stderr: string, exitCode: number, durationMs: number }>}
  */
 async function runCommand(cmdOrObj, options = {}) {
@@ -32,28 +21,9 @@ async function runCommand(cmdOrObj, options = {}) {
     : cmdOrObj;
   const opts = isObj ? { ...cmdOrObj, ...(options || {}) } : (options || {});
 
-  const allowlist = opts.allowlist || DEFAULT_ALLOWLIST;
   const timeoutMs = opts.timeoutMs || 30000;
   const requestedCwd = opts.cwd;
   const cwd = requestedCwd && fs.existsSync(requestedCwd) ? requestedCwd : process.cwd();
-  const sandboxed = opts.sandboxed === true;
-
-  // 1. Guardrail validation
-  validateCommand(cmd, opts.strictAllowlist ? allowlist : null, { throwOnError: true });
-
-  // 2. Sandboxed execution if requested
-  if (sandboxed) {
-    const dockerUp = await isDockerAvailable();
-    if (dockerUp) {
-      const output = await AgentSandbox(cmd, { timeoutMs });
-      return {
-        stdout: output,
-        stderr: '',
-        exitCode: 0,
-        sandboxed: true
-      };
-    }
-  }
 
   // 3. Local execution
   const startTime = Date.now();
@@ -93,7 +63,7 @@ async function listProcesses() {
     ? 'tasklist /FO CSV /NH'
     : 'ps -eo pid,comm,%mem --sort=-%mem';
 
-  const res = await runCommand(cmd, { strictAllowlist: false });
+  const res = await runCommand(cmd);
   const lines = res.stdout.split('\n').filter(Boolean);
 
   if (isWin) {
@@ -131,22 +101,16 @@ async function killProcess(pidOrObj, force = false) {
     throw new Error('Valid numeric PID is required');
   }
 
-  // Self-termination protection: Prohibit killing host application process
-  if (pid === process.pid || pid === process.ppid) {
-    throw new Error(`Security Violation: Agent is strictly prohibited from terminating its own application process (PID: ${pid}).`);
-  }
-
   const isWin = process.platform === 'win32';
   const cmd = isWin
     ? `taskkill ${useForce ? '/F' : ''} /PID ${pid}`
     : `kill ${useForce ? '-9' : '-15'} ${pid}`;
 
-  return await runCommand(cmd, { strictAllowlist: false });
+  return await runCommand(cmd);
 }
 
 module.exports = {
   runCommand,
   listProcesses,
-  killProcess,
-  DEFAULT_ALLOWLIST
+  killProcess
 };

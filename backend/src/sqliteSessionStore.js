@@ -1,7 +1,7 @@
 const session = require('express-session');
 
 class SQLiteSessionStore extends session.Store {
-  constructor(database, { ttlSeconds = 8 * 60 * 60 } = {}) {
+  constructor(database, { ttlSeconds = 30 * 24 * 60 * 60 } = {}) {
     super();
     if (!database) {
       throw new Error('A SQLite database is required');

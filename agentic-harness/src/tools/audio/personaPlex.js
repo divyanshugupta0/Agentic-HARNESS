@@ -28,8 +28,8 @@ function detectHardwareAcceleration() {
     return {
       hasNvidiaGpu: false,
       isCpuOnly: true,
-      recommendedEngine: 'kyutai-pocket-tts',
-      engineName: 'Kyutai Pocket TTS (CPU-Optimized Neural Voice)'
+      recommendedEngine: 'kokoro-82m-onnx',
+      engineName: 'Kokoro-82M ONNX (local neural voice)'
     };
   }
 }
@@ -37,124 +37,197 @@ function detectHardwareAcceleration() {
 const path = require('path');
 
 /**
- * Kyutai Pocket TTS Engine (CPU-Optimized Neural Voice)
- * Ultra-lightweight streaming neural speech synthesis designed for CPU-only systems.
- * Generates natural human-grade neural voice with expressive pitch and inflection,
+ * Local Kokoro ONNX neural TTS engine.
+ * Keeps the model resident in a worker process to avoid repeated model startup,
  * eliminating the robotic Windows/browser SAPI default voices.
  */
+const HINDI_DEVANAGARI_RE = /[\u0900-\u097F]/;
+const HINGLISH_HINT_RE = /\b(?:kya|hai|hain|haan|nahi|nahin|kaise|kaisa|kaisi|karo|karen|karna|batao|btao|theek|thik|accha|achha|bhai|yaar|aap|tum|mera|meri|tera|chalo|abhi|kaam|samajh|bolo|suno|namaste|shukriya|dhanyavaad|kripya|kyun|kab|kahan|kaun|matlab)\b/i;
+const MALE_VOICE_RE = /Guy|Christopher|Ryan|Prabhat|Madhur|Male/i;
+
+function resolveVoiceForText(text, requestedVoice) {
+  const baseVoice = requestedVoice || 'en-US-AriaNeural';
+  // If user already picked a Hindi or Indian English voice, keep it
+  if (/^(?:hi-IN|en-IN)-/i.test(baseVoice)) {
+    return baseVoice;
+  }
+  const str = String(text || '');
+  const hasDevanagari = HINDI_DEVANAGARI_RE.test(str);
+  const hinglishMatches = str.match(new RegExp(HINGLISH_HINT_RE.source, 'gi')) || [];
+  if (hasDevanagari || hinglishMatches.length >= 2) {
+    return MALE_VOICE_RE.test(baseVoice) ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
+  }
+  return baseVoice;
+}
+
+const KOKORO_MARKER = '__KOKORO_TTS_JSON__';
+const unpackedKokoroScript = process.resourcesPath
+  ? path.join(process.resourcesPath, 'app.asar.unpacked', 'src', 'tools', 'audio', 'local_kokoro_tts.py')
+  : null;
+const KOKORO_SCRIPT = unpackedKokoroScript && fs.existsSync(unpackedKokoroScript)
+  ? unpackedKokoroScript
+  : path.join(__dirname, 'local_kokoro_tts.py');
+
+let kokoroProc = null;
+let kokoroBuffer = '';
+let kokoroPendingResolve = null;
+let kokoroUnavailable = false;
+let kokoroQueue = Promise.resolve();
+
+function resetKokoroWorker() {
+  if (kokoroProc) {
+    try { kokoroProc.kill(); } catch (_) {}
+  }
+  kokoroProc = null;
+  kokoroBuffer = '';
+  if (kokoroPendingResolve) {
+    const cb = kokoroPendingResolve;
+    kokoroPendingResolve = null;
+    cb({ ok: false, error: 'Kokoro TTS worker restarted' });
+  }
+}
+
+function ensureKokoroWorker() {
+  if (kokoroUnavailable || !fs.existsSync(KOKORO_SCRIPT)) {
+    return Promise.reject(new Error('Kokoro TTS worker unavailable'));
+  }
+  if (kokoroProc && !kokoroProc.killed && kokoroProc.exitCode === null) {
+    return Promise.resolve(kokoroProc);
+  }
+  return new Promise((resolve, reject) => {
+    const pythonCmd = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    const proc = spawn(pythonCmd, ['-u', KOKORO_SCRIPT], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    kokoroProc = proc;
+    kokoroBuffer = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resetKokoroWorker();
+        reject(new Error('Kokoro TTS startup timed out'));
+      }
+    }, 90000);
+
+    proc.stdout.on('data', (chunk) => {
+      kokoroBuffer += chunk.toString('utf8');
+      const lines = kokoroBuffer.split(/\r?\n/);
+      kokoroBuffer = lines.pop() || '';
+      for (const raw of lines) {
+        const idx = raw.indexOf(KOKORO_MARKER);
+        if (idx === -1) continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(raw.slice(idx + KOKORO_MARKER.length).trim());
+        } catch (_) {
+          continue;
+        }
+        if (parsed.ready === false && !settled) {
+          settled = true;
+          clearTimeout(timer);
+          kokoroUnavailable = true;
+          resetKokoroWorker();
+          reject(new Error(parsed.error || 'Kokoro unavailable'));
+          return;
+        }
+        if (parsed.ready && !settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(proc);
+          continue;
+        }
+        if (kokoroPendingResolve) {
+          const cb = kokoroPendingResolve;
+          kokoroPendingResolve = null;
+          cb(parsed);
+        }
+      }
+    });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      kokoroUnavailable = true;
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+      resetKokoroWorker();
+    });
+    proc.on('exit', () => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(new Error('Kokoro TTS worker exited'));
+      }
+      resetKokoroWorker();
+    });
+  });
+}
+
+function synthesizeWithKokoro(text, voice, speed = 1.0) {
+  const task = () =>
+    ensureKokoroWorker().then(
+      (proc) =>
+        new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            if (kokoroPendingResolve) kokoroPendingResolve = null;
+            resetKokoroWorker();
+            resolve({ ok: false, error: 'Kokoro TTS timed out' });
+          }, 25000);
+          kokoroPendingResolve = (res) => {
+            clearTimeout(timer);
+            resolve(res);
+          };
+          proc.stdin.write(JSON.stringify({ text, voice, speed }) + '\n');
+        })
+    );
+  const next = kokoroQueue.then(task, task);
+  kokoroQueue = next.catch(() => {});
+  return next;
+}
+
 class KyutaiPocketTTSEngine {
   constructor(options = {}) {
     this.options = options;
-    this.name = 'Kyutai Pocket TTS';
+    this.name = 'Kokoro Local TTS';
     this.version = '1.2.0-neural-cpu';
-    this.architecture = 'Kyutai Neural Streaming Pipeline (Edge-TTS / CPU-SIMD)';
+    this.architecture = 'Kokoro-82M ONNX local neural TTS';
     this.defaultVoice = options.voice || 'en-US-AriaNeural'; // Natural, conversational ChatGPT-like voice
   }
 
+  async warmup() {
+    try {
+      await ensureKokoroWorker();
+      return { success: true, engine: 'kokoro-82m-onnx' };
+    } catch (error) {
+      return { success: false, error: error?.message || 'Local TTS warmup failed' };
+    }
+  }
+
   async synthesize(text, voiceOptions = {}) {
-    const voice = voiceOptions.voice || this.defaultVoice;
-    const bundledSynthPath = process.resourcesPath
-      ? path.join(
-        process.resourcesPath,
-        'tts',
-        process.platform === 'win32' ? 'synthesize_neural.exe' : 'synthesize_neural'
-      )
-      : null;
-    const useBundledSynth = bundledSynthPath && fs.existsSync(bundledSynthPath);
-    const scriptPath = path.join(__dirname, 'synthesize_neural.py');
-
-    return new Promise((resolve) => {
-      let stdout = '';
-      let errorOutput = '';
-
-      const synthArgs = [
-        ...(useBundledSynth ? [] : [scriptPath]),
-        '--text', text,
-        '--voice', voice,
-        '--base64'
-      ];
-      const pythonCommand = process.platform === 'win32' ? 'python' : 'python3';
-      const pyProcess = spawn(useBundledSynth ? bundledSynthPath : pythonCommand, synthArgs, { windowsHide: true });
-
-      pyProcess.stdout.on('data', (data) => {
-        stdout += data.toString();
-      });
-
-      pyProcess.stderr.on('data', (data) => {
-        errorOutput += data.toString();
-      });
-
-      pyProcess.on('close', (code) => {
-        const audioBase64 = stdout.match(/BASE64:([A-Za-z0-9+/=\r\n]+)/)?.[1]?.replace(/\s/g, '') || null;
-        if (code === 0 && audioBase64) {
-          resolve({
-            success: true,
-            process: pyProcess,
-            audioBase64,
-            mimeType: 'audio/mp3',
-            voice,
-            engine: 'kyutai-pocket-tts',
-            architecture: this.architecture,
-            hardware: 'CPU-SIMD'
-          });
-        } else {
-          // Graceful fallback to Windows System.Speech WAV synthesis (playable in renderer with barge-in & onended)
-          console.warn('[Kyutai Pocket TTS] Python synthesizer warning, falling back to Windows System.Speech WAV:', errorOutput);
-          const os = require('os');
-          const wavPath = path.join(os.tmpdir(), `agy-tts-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.wav`);
-          const b64Text = Buffer.from(String(text || ''), 'utf8').toString('base64');
-          const rate = Number.isFinite(Number(voiceOptions.rate)) ? Math.max(-10, Math.min(10, Number(voiceOptions.rate))) : 1;
-          const psScript = `
-            $ProgressPreference = 'SilentlyContinue'
-            Add-Type -AssemblyName System.Speech
-            $txt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${b64Text}'))
-            $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-            $synth.Rate = ${rate}
-            $synth.SetOutputToWaveFile('${wavPath.replace(/'/g, "''")}')
-            $synth.Speak($txt)
-            $synth.Dispose()
-          `;
-          const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-          const ps = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-            windowsHide: true
-          });
-          ps.on('close', () => {
-            try {
-              if (fs.existsSync(wavPath)) {
-                const wavB64 = fs.readFileSync(wavPath).toString('base64');
-                fs.promises.unlink(wavPath).catch(() => {});
-                if (wavB64) {
-                  return resolve({
-                    success: true,
-                    audioBase64: wavB64,
-                    mimeType: 'audio/wav',
-                    voice: 'System.Speech',
-                    engine: 'windows-sapi'
-                  });
-                }
-              }
-            } catch (_) {}
-            resolve({
-              success: false,
-              audioBase64: null,
-              voice: 'System.Speech',
-              engine: 'windows-sapi'
-            });
-          });
-          ps.on('error', () => {
-            resolve({ success: false, audioBase64: null });
-          });
-        }
-      });
-
-      pyProcess.on('error', (err) => {
-        console.warn('[Kyutai Pocket TTS] Error launching python:', err.message);
-        resolve({
-          success: false,
-          error: err.message
-        });
-      });
-    });
+    const requestedVoice = voiceOptions.voice || this.defaultVoice;
+    const speed = Number.isFinite(Number(voiceOptions.rate)) ? Number(voiceOptions.rate) : 1.0;
+    if (kokoroUnavailable) {
+      return { success: false, audioBase64: null, voice: requestedVoice, engine: 'kokoro-82m-onnx', error: 'Local Kokoro TTS is unavailable' };
+    }
+    try {
+      const result = await synthesizeWithKokoro(text, requestedVoice, speed);
+      if (!result?.ok || !result.audioBase64) {
+        return { success: false, audioBase64: null, voice: requestedVoice, engine: 'kokoro-82m-onnx', error: result?.error || 'Local Kokoro TTS synthesis failed' };
+      }
+      return {
+        success: true,
+        audioBase64: result.audioBase64,
+        mimeType: result.mimeType || 'audio/wav',
+        voice: result.voice || requestedVoice,
+        engine: 'kokoro-82m-onnx',
+        architecture: this.architecture,
+        hardware: 'CPU-ONNX'
+      };
+    } catch (error) {
+      return { success: false, audioBase64: null, voice: requestedVoice, engine: 'kokoro-82m-onnx', error: error?.message || 'Local Kokoro TTS synthesis failed' };
+    }
   }
 }
 
@@ -184,7 +257,7 @@ class PersonaPlexSession extends EventEmitter {
     this.state = DuplexState.IDLE;
     this.isActive = false;
 
-    // Detect hardware: If CPU only, route through Kyutai Pocket TTS
+    // Detect available acceleration; local speech synthesis uses Kokoro ONNX.
     this.hardware = detectHardwareAcceleration();
     this.pocketTtsEngine = new KyutaiPocketTTSEngine();
 
@@ -218,7 +291,7 @@ class PersonaPlexSession extends EventEmitter {
       totalAudioInputChunks: 0,
       totalAudioOutputChunks: 0,
       averageLatencyMs: this.hardware.isCpuOnly ? 65 : 85,
-      activeEngine: this.hardware.recommendedEngine,
+      activeEngine: 'personaPlex',
       isCpuOnly: this.hardware.isCpuOnly
     };
   }
@@ -257,9 +330,13 @@ class PersonaPlexSession extends EventEmitter {
         'realtime-barge-in-interruption',
         'conversational-backchanneling',
         'hybrid-voice-text-prompting',
-        this.hardware.isCpuOnly ? 'kyutai-pocket-tts-cpu' : 'nvidia-personaplex-gpu'
+        'personaPlex-default-voice-engine'
       ]
     };
+  }
+
+  async warmupTts() {
+    return this.pocketTtsEngine.warmup();
   }
 
   /**
@@ -367,90 +444,41 @@ class PersonaPlexSession extends EventEmitter {
     this.isAiSpeaking = true;
     this.updateDuplexState();
 
+    const chosenVoice = options.voice || this.voicePrompt.name || 'en-US-AriaNeural';
+    const engine = 'kokoro-82m-onnx';
+
     this.emit('ai_speaking_start', {
       text,
-      voice: this.voicePrompt.name,
-      engine: this.hardware.isCpuOnly ? 'kyutai-pocket-tts' : 'nvidia-personaplex',
+      voice: chosenVoice,
+      engine,
       hardware: this.hardware.recommendedEngine
     });
 
-    return new Promise(async (resolve) => {
-      let ps;
-      let audioBase64 = null;
-      let voiceName = this.voicePrompt.name || 'en-US-AriaNeural';
-
-      if (this.hardware.isCpuOnly) {
-        // Synthesize via Kyutai Pocket TTS CPU neural pipeline
-        const chosenVoice = options.voice || this.voicePrompt.name || 'en-US-AriaNeural';
-        const synthRes = await this.pocketTtsEngine.synthesize(text, {
-          rate: options.rate !== undefined ? options.rate : (this.voicePrompt.rate || 0),
-          pitch: this.voicePrompt.pitch || 1.0,
-          voice: chosenVoice
-        });
-
-        audioBase64 = synthRes.audioBase64;
-        voiceName = synthRes.voice || chosenVoice;
-
-        this.isAiSpeaking = false;
-        this.updateDuplexState();
-        this.emit('ai_speaking_end', { text, engine: 'kyutai-pocket-tts', voice: voiceName });
-
-        return resolve({
-          success: true,
-          text,
-          state: this.state,
-          audioBase64,
-          mimeType: synthRes.mimeType || 'audio/mp3',
-          voice: voiceName,
-          engine: synthRes.engine || 'kyutai-pocket-tts',
-          hardware: this.hardware.recommendedEngine
-        });
-      } else {
-        // GPU accelerated PersonaPlex pipeline
-        const rate = options.rate !== undefined ? options.rate : (this.voicePrompt.rate || 0);
-        const safeText = text.replace(/"/g, '`"');
-
-        const psScript = `
-          Add-Type -AssemblyName System.Speech;
-          $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer;
-          $synth.Rate = ${rate};
-          $synth.Speak("${safeText}");
-        `;
-
-        ps = spawn('powershell.exe', [
-          '-NoProfile',
-          '-NonInteractive',
-          '-ExecutionPolicy', 'Bypass',
-          '-Command', psScript
-        ]);
-      }
-
-      this.activeSpeechProcess = ps;
-
-      const finish = () => {
-        this.activeSpeechProcess = null;
-        this.isAiSpeaking = false;
-        this.updateDuplexState();
-        this.emit('ai_speaking_end', { text, engine: this.hardware.isCpuOnly ? 'kyutai-pocket-tts' : 'nvidia-personaplex' });
-        resolve({
-          success: true,
-          text,
-          state: this.state,
-          audioBase64,
-          mimeType: 'audio/mp3',
-          voice: voiceName,
-          engine: this.hardware.isCpuOnly ? 'kyutai-pocket-tts' : 'nvidia-personaplex',
-          hardware: this.hardware.recommendedEngine
-        });
+    try {
+      // Return locally synthesized audio for renderer playback.
+      const synthRes = await this.pocketTtsEngine.synthesize(text, {
+        rate: options.rate !== undefined ? options.rate : (this.voicePrompt.rate || 1.0),
+        pitch: this.voicePrompt.pitch || 1.0,
+        voice: chosenVoice
+      });
+      return {
+        success: Boolean(synthRes?.audioBase64),
+        text,
+        state: this.state,
+        audioBase64: synthRes?.audioBase64 || null,
+        mimeType: synthRes?.mimeType || 'audio/mp3',
+        voice: synthRes?.voice || chosenVoice,
+        engine: synthRes?.engine || engine,
+        error: synthRes?.error,
+        hardware: this.hardware.recommendedEngine
       };
-
-      if (ps) {
-        ps.on('close', finish);
-        ps.on('error', finish);
-      } else {
-        finish();
-      }
-    });
+    } catch (error) {
+      return { success: false, text, error: error.message, audioBase64: null, engine };
+    } finally {
+      this.isAiSpeaking = false;
+      this.updateDuplexState();
+      this.emit('ai_speaking_end', { text, engine });
+    }
   }
 
   /**
@@ -530,7 +558,7 @@ class PersonaPlexSession extends EventEmitter {
       voicePrompt: this.voicePrompt,
       textPrompt: this.textPrompt,
       hardware: this.hardware,
-      engine: this.hardware.isCpuOnly ? 'kyutai-pocket-tts' : 'nvidia-personaplex',
+      engine: 'personaPlex',
       metrics: this.metrics
     };
   }
@@ -550,13 +578,14 @@ module.exports = {
   startLiveAudioSession: (config) => defaultPersonaPlex.startLiveAudioSession(config),
   processAudioInputChunk: (chunk, vad) => defaultPersonaPlex.processAudioInputChunk(chunk, vad),
   speak: (text, options) => defaultPersonaPlex.speak(text, options),
+  warmupTts: () => defaultPersonaPlex.warmupTts(),
   handleBargeIn: () => defaultPersonaPlex.handleBargeIn(),
   configurePersona: (voice, text) => defaultPersonaPlex.configurePersona(voice, text),
   stopLiveAudioSession: () => defaultPersonaPlex.stopLiveAudioSession(),
   getStatus: () => defaultPersonaPlex.getStatus(),
 
   // Protocol metadata
-  modelFamily: 'NVIDIA PersonaPlex Full-Duplex Speech-to-Speech & Kyutai Pocket TTS (CPU)',
+  modelFamily: 'Full-Duplex Audio with Kokoro-82M ONNX Local TTS',
   sourceDocs: 'https://huggingface.co/nvidia/personaplex'
 };
 

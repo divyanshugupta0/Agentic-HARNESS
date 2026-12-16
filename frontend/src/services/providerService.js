@@ -76,6 +76,8 @@ export const PROVIDER_TEMPLATES = [
     keyPlaceholder: 'Not required for local daemon',
     defaultBaseURL: 'http://localhost:11434',
     models: [
+      { id: 'qwen3.5:2b', name: 'Qwen 3.5 2B (Ollama Local/Vision)', context: '32k', tag: 'Fast Local' },
+      { id: 'llama3.2-vision', name: 'Llama 3.2 Vision (Ollama)', context: '64k', tag: 'Local Vision' },
       { id: 'llama3.3:70b', name: 'Llama 3.3 70B (Ollama)', context: '64k', tag: 'Private Local' },
       { id: 'deepseek-r1:14b', name: 'DeepSeek R1 14B (Ollama)', context: '32k', tag: 'Local Reasoning' },
       { id: 'qwen2.5-coder:32b', name: 'Qwen 2.5 Coder (Ollama)', context: '32k', tag: 'Local Coding' }
@@ -243,6 +245,54 @@ class ProviderService {
       provider: first,
       apiKey: this.getApiKey(first.id),
       model: first.models?.[0] || null
+    };
+  }
+
+  /**
+   * Return an ordered fallback chain starting with primaryTarget,
+   * followed by other configured cloud providers and finally local Ollama.
+   */
+  getFallbackChain(primaryTarget) {
+    const chain = [];
+    const seen = new Set();
+    const pushTarget = (t) => {
+      if (!t?.provider?.id || !t?.model?.id) return;
+      const key = `${t.provider.id}:${t.model.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      chain.push(t);
+    };
+
+    pushTarget(primaryTarget);
+    const providers = this.getConfiguredProviders().filter((p) => p.status !== 'error');
+    const cloudProviders = providers.filter((p) => p.type !== 'ollama');
+    const localProviders = providers.filter((p) => p.type === 'ollama');
+
+    for (const prov of [...cloudProviders, ...localProviders]) {
+      const apiKey = this.getApiKey(prov.id);
+      if (prov.type !== 'ollama' && !apiKey && !prov.baseURL) continue;
+      const preferredModel = (prov.models || []).find((m) => /:free\b/i.test(m.id)) || prov.models?.[0];
+      if (preferredModel) {
+        pushTarget({ provider: prov, apiKey, model: preferredModel });
+      }
+    }
+    return chain;
+  }
+
+  /**
+   * Return a local Ollama target for private on-device screen vision, if configured.
+   */
+  getLocalVisionTarget() {
+    const providers = this.getConfiguredProviders().filter((p) => p.status !== 'error' && p.type === 'ollama');
+    if (!providers.length) return null;
+    const prov = providers[0];
+    const models = prov.models || [];
+    const visionModel = models.find((m) => /(?:vision|llava|minicpm-v|moondream|qwen3\.5|qwen2\.5-vl)/i.test(m.id)) || models[0];
+    if (!visionModel) return null;
+    return {
+      provider: prov,
+      apiKey: this.getApiKey(prov.id),
+      model: visionModel
     };
   }
 

@@ -1,6 +1,6 @@
 /**
  * Agentic Harness - Central Tool Registry & Security Dispatcher
- * Consolidates all built-in tools with Guardrail verification and output sanitization.
+ * Consolidates the built-in tool registry and execution dispatcher.
  */
 
 const fsTool = require('./fsTool');
@@ -30,7 +30,7 @@ const {
   audioSuite
 } = require('./audio');
 const customToolManager = require('./customToolManager');
-const { validateToolExecution, validateOutput } = require('../../Guardrails/guardrails');
+const { logAction, getRecentActions } = require('./actionLog');
 
 const TOOL_REGISTRY = {
   fsTool,
@@ -60,8 +60,8 @@ const TOOL_REGISTRY = {
   customToolManager,
   customTools: customToolManager,
 
-  // PersonaPlex Full-Duplex Audio & Live Audio Mode
-  personaPlex,
+  // Live Audio Mode remains callable; PersonaPlex is the internal default
+  // speech engine and is intentionally not exposed as a model-selectable tool.
   liveAudio,
   audioSuite
 };
@@ -70,13 +70,13 @@ const TOOL_SCHEMAS = [
   {
     id: 'fsTool',
     name: 'File System Engine',
-    description: 'Read, write, append, search, and list workspace files with path traversal protection.',
+    description: 'Read, write, append, search, copy, and manage local filesystem paths.',
     actions: ['readFile', 'writeFile', 'appendFile', 'deleteFile', 'listDirectory', 'createDirectory', 'fileExists', 'searchFiles']
   },
   {
     id: 'shellTool',
     name: 'Shell & Process Terminal',
-    description: 'Execute allowlisted terminal commands, inspect process trees, or run in Docker sandboxes.',
+    description: 'Execute terminal commands and inspect or manage processes.',
     actions: ['runCommand', 'listProcesses', 'killProcess']
   },
   {
@@ -159,15 +159,9 @@ const TOOL_SCHEMAS = [
   },
   {
     id: 'customToolManager',
-    name: 'Custom AI Tool Manager & Verification Engine',
-    description: 'AI-generated custom tools saved on device with mandatory first-time security verification (syntax audit, AST security check, sandbox dry-run).',
-    actions: ['createCustomTool', 'verifyCustomTool', 'executeCustomTool', 'listCustomTools', 'deleteCustomTool']
-  },
-  {
-    id: 'personaPlex',
-    name: 'PersonaPlex Full-Duplex Conversational Audio',
-    description: 'Natural, simultaneous listening and speaking (NVIDIA PersonaPlex) with real-time barge-in interruption, conversational backchanneling, and hybrid voice/text role prompting.',
-    actions: ['startLiveAudioSession', 'processAudioInputChunk', 'speak', 'handleBargeIn', 'configurePersona', 'stopLiveAudioSession', 'getStatus']
+    name: 'Custom AI Tool Manager',
+    description: 'Create and execute AI-generated custom tools saved on device.',
+    actions: ['createCustomTool', 'executeCustomTool', 'listCustomTools', 'deleteCustomTool']
   },
   {
     id: 'liveAudio',
@@ -178,25 +172,13 @@ const TOOL_SCHEMAS = [
 ];
 
 /**
- * Execute a tool action with Guardrail checks and output sanitization
+ * Execute a registered tool action directly.
  * @param {string} toolName - e.g. 'fsTool', 'robot', 'shellTool'
  * @param {string} action - Function name e.g. 'readFile', 'moveMouse', 'runCommand'
  * @param {Array<any>|Object} params - Arguments
  * @param {Object} [options]
  */
 async function executeTool(toolName, action, params = [], options = {}) {
-  const {
-    allowedTools = Object.keys(TOOL_REGISTRY),
-    redactOutput = true,
-    guardrails = true,
-    sandboxed = false
-  } = options || {};
-
-  // 1. Guardrail validation
-  if (guardrails !== false) {
-    validateToolExecution(toolName, { action, params }, allowedTools, { throwOnError: true });
-  }
-
   const targetTool = TOOL_REGISTRY[toolName];
   if (!targetTool) {
     throw new Error(`Tool "${toolName}" is not registered in the harness.`);
@@ -208,32 +190,27 @@ async function executeTool(toolName, action, params = [], options = {}) {
   }
 
   const startTime = Date.now();
-  let args = Array.isArray(params) ? [...params] : [params];
-  if (sandboxed === true && toolName === 'shellTool' && action === 'runCommand') {
-    if (args.length === 1 && args[0] && typeof args[0] === 'object' && !Array.isArray(args[0])) {
-      args[0] = { ...args[0], sandboxed: true };
-    } else if (args.length >= 1) {
-      args[1] = { ...(args[1] || {}), sandboxed: true };
-    }
-  }
+  const args = Array.isArray(params) ? [...params] : [params];
 
   // 2. Execute action
-  const rawResult = await fn(...args);
+  let rawResult;
+  try {
+    rawResult = await fn(...args);
+  } catch (err) {
+    const durationMs = Date.now() - startTime;
+    logAction({ tool: toolName, action, params, status: 'error', durationMs, error: err?.message || String(err) });
+    throw err;
+  }
   const durationMs = Date.now() - startTime;
 
-  // 3. Post-execution output sanitization
-  let sanitizedResult = rawResult;
-  if (guardrails !== false && redactOutput && typeof rawResult === 'string') {
-    const outCheck = validateOutput(rawResult, { redact: true });
-    sanitizedResult = outCheck.sanitized;
-  }
+  logAction({ tool: toolName, action, params, status: 'ok', durationMs });
 
   return {
     success: true,
     tool: toolName,
     action,
     durationMs,
-    result: sanitizedResult
+    result: rawResult
   };
 }
 
@@ -274,7 +251,7 @@ module.exports = {
   // Custom Tools Engine
   customToolManager,
 
-  // Audio Suite (PersonaPlex Full-Duplex & Live Audio)
+  // Audio APIs used internally by IPC. PersonaPlex is not a selectable tool.
   personaPlex,
   liveAudio,
   audioSuite,
@@ -282,6 +259,7 @@ module.exports = {
   // Dispatcher & Schema
   executeTool,
   getAvailableTools,
+  getRecentActions,
   TOOL_REGISTRY,
   TOOL_SCHEMAS
 };

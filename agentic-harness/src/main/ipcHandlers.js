@@ -1,6 +1,7 @@
 // IPC handlers for main process
 const { app, ipcMain, session, shell, dialog, BrowserWindow, nativeTheme, clipboard } = require('electron');
 const { showPipWindow, hidePipWindow, updatePipState, togglePipCompact, setPipOpacity } = require('./pipWindow');
+const { showOrbWindow, hideOrbWindow, moveOrbWindow, toggleOrbWindow, updateOrbState, followSystemCursorWithOrb } = require('./orbWindow');
 const {
   createTerminalSession,
   writeTerminalSession,
@@ -13,7 +14,6 @@ const path = require('node:path');
 const { BaseAgent } = require('../agents/baseAgent');
 const { MemoryStore } = require('../memory/memoryStore');
 const { readFile, writeFile } = require('../tools/fsTool');
-const { transcribeWavBase64 } = require('../tools/localStt');
 const { createSocialLoginHandler } = require('./socialLogin');
 const { createAuthenticatedSessionVerifier } = require('./authSession');
 const {
@@ -33,8 +33,10 @@ const {
   personaPlex,
   liveAudio,
   executeTool,
-  getAvailableTools
+  getAvailableTools,
+  getRecentActions
 } = require('../tools');
+const { tryFastPath } = require('../tools/fastPath');
 
 let activeRun = null;
 
@@ -165,7 +167,7 @@ function registerHandlers() {
       { delay: 350, msg: `🤖 Initialized agent [${agent.id}] with system prompt & tools [${agent.tools.join(', ')}]` },
       { delay: 650, msg: `🧠 Short-term memory store active. Goal recorded: "${goal}"` },
       { delay: 850, msg: `📋 Generating multi-step execution plan...` },
-      { delay: 1100, msg: `[Step 1/3] Validating local workspace environment & security sandbox` },
+      { delay: 1100, msg: `[Step 1/3] Loading local workspace environment` },
       { delay: 1400, msg: `[Step 2/3] Analyzing objective and inspecting relevant file structures...` },
       { delay: 1600, msg: `[Step 3/3] Synthesizing reasoning trace and verifying completion metrics...` }
     ];
@@ -449,6 +451,40 @@ function registerHandlers() {
     return { success: true };
   });
 
+  ipcMain.handle('orb:show', () => {
+    showOrbWindow();
+    return { success: true };
+  });
+
+  ipcMain.handle('orb:hide', () => {
+    hideOrbWindow();
+    return { success: true };
+  });
+
+  ipcMain.handle('orb:toggle', () => {
+    return { success: true, visible: toggleOrbWindow() };
+  });
+
+  ipcMain.handle('orb:move', (_event, { dx = 0, dy = 0 } = {}) => {
+    moveOrbWindow(dx, dy);
+    return { success: true };
+  });
+
+  ipcMain.handle('orb:state', (_event, state) => {
+    updateOrbState(state || {});
+    return { success: true };
+  });
+
+  ipcMain.handle('orb:wake', () => {
+    const mainWin = BrowserWindow.getAllWindows().find(
+      (w) => !w.isDestroyed() && !w.getTitle().includes('Live PiP') && !w.getTitle().includes('Neural Orb') && !w.getTitle().includes('AI Cursor')
+    );
+    if (mainWin) {
+      mainWin.webContents.send('orb:wake');
+    }
+    return { success: true };
+  });
+
   ipcMain.handle('app:toggle-devtools', async (event) => {
     const win =
       BrowserWindow.fromWebContents(event.sender) ||
@@ -492,6 +528,10 @@ function registerHandlers() {
 
   // Universal Tool Execution IPC Handler
   ipcMain.handle('tool:execute', async (event, { tool, action, params, options }) => {
+    const foregroundPointerAction =
+      (tool === 'robot' && ['moveMouse', 'moveMouseSmooth', 'mouseClick', 'dragMouse', 'mouseScroll', 'runSequence'].includes(action)) ||
+      (tool === 'windowsOperator' && ['moveMouseSmooth', 'click', 'doubleClick', 'rightClick', 'dragAndDrop', 'clickAndType', 'scroll', 'scrollAt', 'runHumanWorkflow'].includes(action));
+    if (foregroundPointerAction) followSystemCursorWithOrb(true);
     try {
       const isBackgroundPointerAction = tool === 'ghost' &&
         ['clickElement', 'clickCoordinates', 'setText', 'selectElement', 'expandElement', 'scrollWindow', 'pressKeyBackground', 'sendTextBackground'].includes(action);
@@ -508,6 +548,8 @@ function registerHandlers() {
         hideAiCursor();
       }
       return { success: false, error: err.message };
+    } finally {
+      if (foregroundPointerAction) followSystemCursorWithOrb(false);
     }
   });
 
@@ -518,6 +560,19 @@ function registerHandlers() {
 
   ipcMain.handle('tool:list', async () => {
     return getAvailableTools();
+  });
+
+  ipcMain.handle('fastpath:try', async (_event, { text } = {}) => {
+    try {
+      const res = await tryFastPath(text);
+      return res || { matched: false };
+    } catch (err) {
+      return { matched: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('safety:action-log', async (_event, { limit = 50 } = {}) => {
+    return { success: true, actions: getRecentActions(limit) };
   });
 
   // Windows Desktop Control (Robot.js) Direct IPC Handlers
@@ -797,18 +852,10 @@ function registerHandlers() {
     }
   });
 
-  // Custom AI Tools Creation & Verification IPC Handlers
+  // Custom AI Tools IPC Handlers
   ipcMain.handle('customTool:create', async (event, toolSpec) => {
     try {
       return await customToolManager.createCustomTool(toolSpec);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('customTool:verify', async (event, toolName) => {
-    try {
-      return await customToolManager.verifyCustomTool(toolName);
     } catch (err) {
       return { success: false, error: err.message };
     }
@@ -863,6 +910,14 @@ function registerHandlers() {
     }
   });
 
+  ipcMain.handle('liveAudio:warmup', async () => {
+    try {
+      return await personaPlex.warmupTts();
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
   ipcMain.handle('liveAudio:interrupt', async () => {
     try {
       personaPlex.handleBargeIn();
@@ -891,14 +946,6 @@ function registerHandlers() {
   ipcMain.handle('liveAudio:status', async () => {
     try {
       return { success: true, ...personaPlex.getStatus() };
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('liveAudio:transcribeWav', async (_event, { wavBase64 } = {}) => {
-    try {
-      return await transcribeWavBase64(wavBase64);
     } catch (err) {
       return { success: false, error: err.message };
     }

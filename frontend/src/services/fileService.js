@@ -32,7 +32,7 @@ const INITIAL_WORKSPACE_FILES = [
     name: 'research-notes.txt',
     path: '/notes/research-notes.txt',
     type: 'text',
-    content: `Autonomous Agent Task Decomposition Trace:\n\n1. Goal decomposition using chain-of-thought\n2. Local tool sandboxing through Electron IPC\n3. Short-term and long-term vector memory caching\n4. Human-in-the-loop permission verification gates`,
+    content: `Autonomous Agent Task Decomposition Trace:\n\n1. Goal decomposition\n2. Direct local tool execution through Electron IPC\n3. Short-term and long-term vector memory caching\n4. Result verification`,
     updatedAt: new Date(Date.now() - 14400000).toISOString(),
     isDirty: false
   },

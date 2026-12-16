@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildToolSystemPrompt, parseToolCall, selectRelevantTools } from '../utils/toolLoop.js';
 
-const activeTools = ['fsTool', 'shellTool', 'robot', 'ghost', 'windowsOperator', 'searchTool'];
+const activeTools = ['projectTool', 'robot', 'ghost', 'windowsOperator'];
 
 test('selects foreground desktop tools for visible cursor movement and seeScreen requests', () => {
   for (const prompt of ['Move the cursor to 500, 300', 'Use seeScreen to inspect the screen']) {
@@ -24,9 +24,13 @@ test('selects foreground desktop tools for visible cursor movement and seeScreen
   );
 });
 
-test('keeps ordinary desktop UI requests in Ghost background mode', () => {
-  const selected = selectRelevantTools('Open Chrome and click the search field', activeTools);
+test('exposes both Ghost and windowsOperator for desktop UI requests while defaulting to Ghost mode', () => {
+  const prompt = 'Open Chrome and click the search field';
+  const selected = selectRelevantTools(prompt, activeTools);
   assert.ok(selected.includes('ghost'));
-  assert.ok(!selected.includes('windowsOperator'));
-  assert.ok(!selected.includes('robot'));
+  assert.ok(selected.includes('windowsOperator'));
+  assert.ok(selected.includes('robot'));
+  const sysPrompt = buildToolSystemPrompt(activeTools, null, prompt);
+  assert.match(sysPrompt, /use Ghost background mode/i);
+  assert.match(sysPrompt, /windowsOperator:/);
 });

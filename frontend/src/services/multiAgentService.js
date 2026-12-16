@@ -3,6 +3,7 @@ import { fileService } from './fileService.js';
 import { chatService } from './chatService.js';
 import { api } from './api.js';
 import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../utils/toolLoop.js';
+import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools.js';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
@@ -50,16 +51,7 @@ export const WORKFLOW_NODES = [
     x: 420,
     y: 325,
     kind: 'core',
-    summary: 'Executes allowlisted fsTool, shellTool, or desktop actions.'
-  },
-  {
-    id: 'sandbox',
-    title: 'Sandbox & Guardrails',
-    role: 'Policy Gate',
-    x: 765,
-    y: 355,
-    kind: 'resource',
-    summary: 'Enforces Docker sandbox and guardrail safety checks on tool calls.'
+    summary: 'Executes filesystem, terminal, browser, and desktop actions.'
   },
   {
     id: 'verifier',
@@ -81,13 +73,14 @@ export const WORKFLOW_NODES = [
   }
 ];
 
+const getEnabledTools = (tools) => Array.isArray(tools) && tools.length > 0 ? tools : DEFAULT_ACTIVE_TOOLS;
+
 export const WORKFLOW_EDGES = [
   { id: 'e-coord-res', from: 'coordinator', to: 'researcher', label: 'gather context' },
   { id: 'e-coord-plan', from: 'coordinator', to: 'planner', label: 'design plan' },
   { id: 'e-mem-res', from: 'memory', to: 'researcher', label: 'workspace state' },
   { id: 'e-res-exec', from: 'researcher', to: 'executor', label: 'findings' },
   { id: 'e-plan-exec', from: 'planner', to: 'executor', label: 'action plan' },
-  { id: 'e-sbx-exec', from: 'sandbox', to: 'executor', label: 'policy gate' },
   { id: 'e-exec-ver', from: 'executor', to: 'verifier', label: 'tool outputs' },
   { id: 'e-ver-syn', from: 'verifier', to: 'synthesizer', label: 'verified' },
   { id: 'e-plan-syn', from: 'planner', to: 'synthesizer', label: 'structure' }
@@ -301,7 +294,7 @@ export async function executeLiveSubAgent({
   task,
   parentId = 'coordinator',
   selectedModel,
-  activeTools = [],
+  activeTools = DEFAULT_ACTIVE_TOOLS,
   signal
 }) {
   const target = providerService.getActiveTarget(selectedModel);
@@ -310,7 +303,6 @@ export async function executeLiveSubAgent({
   }
 
   const projectRoot = fileService.getProjectRoot();
-  const sec = chatService.getSecuritySettings();
   const nodeId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const cleanName = String(name || 'Sub-Agent').trim();
   const subController = new AbortController();
@@ -349,7 +341,7 @@ export async function executeLiveSubAgent({
 
   try {
     const toolPrompt = buildToolSystemPrompt(
-      activeTools.filter((t) => t !== 'subAgent'),
+      getEnabledTools(activeTools).filter((t) => t !== 'subAgent'),
       projectRoot,
       task
     );
@@ -380,7 +372,7 @@ export async function executeLiveSubAgent({
         const res = await api
           .send('tool:execute', {
             ...tc,
-            options: { sandboxed: sec.sandboxEnabled, guardrails: sec.guardrailsEnabled }
+            options: {}
           })
           .catch((e) => ({ success: false, error: e.message }));
         const summary = res?.success
@@ -425,7 +417,7 @@ export async function messageLiveSubAgent({
   id,
   instruction,
   selectedModel,
-  activeTools = [],
+  activeTools = DEFAULT_ACTIVE_TOOLS,
   signal
 }) {
   const existing = liveSubAgentStore.nodes.find((n) => n.id === String(id || '').trim());
@@ -438,7 +430,6 @@ export async function messageLiveSubAgent({
   }
 
   const projectRoot = fileService.getProjectRoot();
-  const sec = chatService.getSecuritySettings();
   const subController = new AbortController();
   if (signal) {
     if (signal.aborted) subController.abort();
@@ -460,7 +451,7 @@ export async function messageLiveSubAgent({
 
   try {
     const toolPrompt = buildToolSystemPrompt(
-      activeTools.filter((t) => t !== 'subAgent'),
+      getEnabledTools(activeTools).filter((t) => t !== 'subAgent'),
       projectRoot,
       instruction
     );
@@ -485,7 +476,7 @@ export async function messageLiveSubAgent({
         const res = await api
           .send('tool:execute', {
             ...tc,
-            options: { sandboxed: sec.sandboxEnabled, guardrails: sec.guardrailsEnabled }
+            options: {}
           })
           .catch((e) => ({ success: false, error: e.message }));
         results.push(`[${tc.tool}.${tc.action}] ${res?.success ? JSON.stringify(res.result ?? res).slice(0, 1200) : res?.error}`);
@@ -526,7 +517,7 @@ export async function messageLiveSubAgent({
 export async function runMultiAgentWorkflow({
   goal,
   selectedModel,
-  activeTools = [],
+  activeTools = DEFAULT_ACTIVE_TOOLS,
   signal,
   onNodeUpdate,
   onHandoff
@@ -537,7 +528,6 @@ export async function runMultiAgentWorkflow({
   }
 
   const projectRoot = fileService.getProjectRoot();
-  const sec = chatService.getSecuritySettings();
   const emitNode = (id, patch) => onNodeUpdate?.(id, patch);
   const emitEdge = (from, to, label, payload, status = 'completed') =>
     onHandoff?.({
@@ -554,11 +544,6 @@ export async function runMultiAgentWorkflow({
     status: 'completed',
     output: projectRoot?.path ? `Workspace: ${projectRoot.path}` : 'No workspace folder open'
   });
-  emitNode('sandbox', {
-    status: 'completed',
-    output: `Sandbox: ${sec.sandboxEnabled ? 'ON' : 'OFF'} · Guardrails: ${sec.guardrailsEnabled ? 'ON' : 'OFF'}`
-  });
-
   // 1. Coordinator
   emitNode('coordinator', { status: 'running', output: 'Decomposing mission...' });
   const coordOut = await callAgentLlm(
@@ -588,7 +573,7 @@ export async function runMultiAgentWorkflow({
     }),
     callAgentLlm(
       target,
-      `You are the Planner Agent. Produce a concise step-by-step action plan using available tools: [${activeTools.join(', ')}].`,
+      `You are the Planner Agent. Produce a concise step-by-step action plan using available tools: [${getEnabledTools(activeTools).join(', ')}].`,
       `Goal: ${goal}\nCoordinator brief:\n${coordOut}`,
       signal
     ).then((res) => {
@@ -600,7 +585,7 @@ export async function runMultiAgentWorkflow({
 
   // 3. Executor (can invoke real tools up to 3 turns)
   emitNode('executor', { status: 'running', output: 'Executing plan & tools...' });
-  const toolPrompt = buildToolSystemPrompt(activeTools, projectRoot, goal);
+  const toolPrompt = buildToolSystemPrompt(getEnabledTools(activeTools), projectRoot, goal);
   let execInput = `Goal: ${goal}\n\nResearcher findings:\n${researchOut}\n\nPlanner steps:\n${planOut}\n\nExecute any needed tool_calls or summarize what was performed.`;
   let execOut = '';
 
@@ -624,7 +609,7 @@ export async function runMultiAgentWorkflow({
       const res = await api
         .send('tool:execute', {
           ...tc,
-          options: { sandboxed: sec.sandboxEnabled, guardrails: sec.guardrailsEnabled }
+          options: {}
         })
         .catch((e) => ({ success: false, error: e.message }));
       const summary = res?.success

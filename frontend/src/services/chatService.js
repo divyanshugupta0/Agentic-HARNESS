@@ -9,15 +9,24 @@ import { fileService } from './fileService.js';
 import { liveSubAgentStore, executeLiveSubAgent, messageLiveSubAgent } from './multiAgentService.js';
 import { createDiagnostic, ERROR_CATEGORIES } from '../utils/diagnostics.js';
 import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../utils/toolLoop.js';
+import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools.js';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 const CHAT_STORAGE_KEY = 'agentic_harness_conversations';
 const ACTIVE_CONV_KEY = 'agentic_harness_active_conv';
-const SANDBOX_STORAGE_KEY = 'agentic_harness_sandbox_enabled';
-const GUARDRAILS_STORAGE_KEY = 'agentic_harness_guardrails_enabled';
 const MAX_UNDO_FILE_CHARS = 4 * 1024 * 1024;
 const MAX_UNDO_MEMORY_CHARS = 16 * 1024 * 1024;
 const MAX_UNDO_ACTIONS = 40;
+const SCREEN_REQUIRED_ACTIONS = new Set([
+  'moveMouse', 'moveMouseSmooth', 'mouseClick', 'dragMouse', 'mouseScroll', 'typeString', 'typeStringDelayed', 'keyTap', 'runSequence',
+  'click', 'doubleClick', 'rightClick', 'dragAndDrop', 'scroll', 'scrollAt', 'clickAndType', 'type', 'pressHotkey',
+  'openStartMenu', 'openRunDialog', 'showDesktop', 'switchApp', 'copy', 'paste', 'selectAll', 'save', 'closeActiveWindow',
+  'closeWindow', 'setWindowState', 'switchWindow', 'launchApp', 'openWithDefault', 'runHumanWorkflow'
+]);
+
+function requiresFreshDesktopScreen(tool, action) {
+  return (tool === 'robot' || tool === 'windowsOperator') && SCREEN_REQUIRED_ACTIONS.has(action);
+}
 
 const TRANSIENT_ERROR_PATTERN = /high demand|spikes in demand|try again later|overloaded|rate limit|too many requests|temporarily unavailable|resource exhausted|service unavailable|capacity|provider returned error|upstream error|bad gateway|gateway timeout/i;
 const CONTEXT_LENGTH_ERROR_PATTERN = /context.?length|maximum context|too many tokens|token limit|prompt is too long|reduce the length|exceeds.*maximum|payload too large|request too large|context window/i;
@@ -156,12 +165,7 @@ class ChatService {
 
   async getFileUndoSnapshot(filePath) {
     if (!api.isElectron || !filePath) return null;
-    const sec = this.getSecuritySettings();
-    const options = {
-      sandboxed: sec.sandboxEnabled,
-      guardrails: sec.guardrailsEnabled,
-      redactOutput: false
-    };
+    const options = {};
     try {
       const existsResult = await api.send('tool:execute', {
         tool: 'fsTool', action: 'fileExists', params: [filePath], options
@@ -232,14 +236,13 @@ class ChatService {
       };
     }
 
-    const sec = this.getSecuritySettings();
     const result = await api.send('tool:execute', {
       tool: 'fsTool',
       action: entry.before.exists ? 'writeFile' : 'deleteFile',
       params: entry.before.exists
         ? [entry.filePath, entry.before.content, entry.before.encoding || 'utf-8']
         : [entry.filePath],
-      options: { sandboxed: sec.sandboxEnabled, guardrails: sec.guardrailsEnabled }
+      options: {}
     }).catch((error) => ({ success: false, error: error.message }));
 
     if (!result?.success || result.result?.success === false) {
@@ -257,34 +260,6 @@ class ChatService {
     this.saveConversations();
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('workspace:refresh-project'));
     return { success: true };
-  }
-
-  getSecuritySettings() {
-    try {
-      if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') {
-        return { sandboxEnabled: false, guardrailsEnabled: true };
-      }
-      const sb = localStorage.getItem(SANDBOX_STORAGE_KEY);
-      const gr = localStorage.getItem(GUARDRAILS_STORAGE_KEY);
-      return {
-        sandboxEnabled: sb === 'true',
-        guardrailsEnabled: gr === null ? true : gr === 'true'
-      };
-    } catch (_) {
-      return { sandboxEnabled: false, guardrailsEnabled: true };
-    }
-  }
-
-  setSecuritySettings({ sandboxEnabled, guardrailsEnabled }) {
-    try {
-      if (typeof localStorage === 'undefined' || typeof localStorage.setItem !== 'function') return;
-      if (typeof sandboxEnabled === 'boolean') {
-        localStorage.setItem(SANDBOX_STORAGE_KEY, String(sandboxEnabled));
-      }
-      if (typeof guardrailsEnabled === 'boolean') {
-        localStorage.setItem(GUARDRAILS_STORAGE_KEY, String(guardrailsEnabled));
-      }
-    } catch (_) {}
   }
 
   loadConversations() {
@@ -411,7 +386,8 @@ class ChatService {
     } catch (_) {}
   }
 
-  async sendMessage(content, { modelId = null, tools = [], images = [], files = [], onUpdate } = {}) {
+  async sendMessage(content, { modelId = null, tools = [], images = [], files = [], onUpdate, onAssistantText } = {}) {
+    const enabledTools = Array.isArray(tools) && tools.length > 0 ? tools : DEFAULT_ACTIVE_TOOLS;
     let lastStreamUpdateAt = 0;
     let streamUpdateTimer = null;
     const updateStream = (flush = false) => {
@@ -457,6 +433,30 @@ class ChatService {
     conv.updatedAt = new Date().toISOString();
     this.saveConversations();
     if (onUpdate) onUpdate(conv);
+
+    // Sub-second local Fast-Path (zero LLM calls for instant OS commands)
+    if ((!images || images.length === 0) && (!files || files.length === 0)) {
+      const fast = await api.send('fastpath:try', { text: content }).catch(() => null);
+      if (fast?.matched) {
+        const fastMsg = {
+          id: 'msg-assist-' + Date.now(),
+          role: 'assistant',
+          content: fast.reply,
+          executionSteps: [{
+            label: `Fast-Path (${fast.intent})`,
+            detail: `${fast.durationMs ?? 0}ms local`,
+            status: 'completed'
+          }],
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          isExecuting: false
+        };
+        conv.messages.push(fastMsg);
+        conv.updatedAt = new Date().toISOString();
+        this.saveConversations();
+        if (onUpdate) onUpdate(conv);
+        return fastMsg;
+      }
+    }
 
     const target =
       this.activeTarget && (!modelId || this.activeTarget.model?.id === modelId)
@@ -539,7 +539,7 @@ class ChatService {
       });
 
       const loopMessages = [
-        { role: 'system', content: buildToolSystemPrompt(tools, activeProject, content) },
+        { role: 'system', content: buildToolSystemPrompt(enabledTools, activeProject, content) },
         ...baseHistory
       ];
       const protectedPrefixCount = loopMessages.length;
@@ -547,11 +547,14 @@ class ChatService {
 
       const maxToolTurns = 30;
       let pendingTurnImages = [];
+      let desktopScreenObserved = false;
       let emptyResponseRetries = 0;
       const askedQuestionAnswers = new Map();
 
       for (let turn = 0; turn < maxToolTurns; turn++) {
         if (abortController.signal.aborted) break;
+
+        let turnVisibleText = '';
 
         const turnImages = turn === 0 ? images : pendingTurnImages;
         pendingTurnImages = [];
@@ -560,15 +563,28 @@ class ChatService {
         if (isFinalSynthesisTurn) {
           loopMessages.push({
             role: 'user',
-            content: 'Provide your final answer to the user now based on the tool results above. Do not emit any more tool_call blocks.'
+            content: 'Provide the final answer now. Do not emit tool calls. Keep it to one short sentence, two at most. State the outcome or the specific blocker; omit the plan, action-by-action recap, and generic offers.'
           });
         }
 
+        const turnBlockStart = assistantMessage.blocks.length;
         let turnRawText = '';
         let turnThinkingText = '';
         const maxTransientRetries = 5;
-
+        const fallbackChain = providerService.getFallbackChain(target);
+        let fallbackIdx = 0;
+        const localVisionTarget = (turnImages && turnImages.length > 0 && target.provider?.type !== 'ollama')
+          ? providerService.getLocalVisionTarget()
+          : null;
+        if (localVisionTarget) {
+          assistantMessage.executionSteps.push({
+            label: `Local Vision (${localVisionTarget.model.id})`,
+            detail: 'Screenshots kept on-device via Ollama',
+            status: 'completed'
+          });
+        }
         for (let attempt = 0; ; attempt++) {
+          const activeTurnTarget = localVisionTarget || fallbackChain[fallbackIdx] || target;
           let turnThinkingBlock = null;
           let turnTextBlock = null;
           const blockCountBeforeAttempt = assistantMessage.blocks.length;
@@ -600,11 +616,11 @@ class ChatService {
               signal: abortController.signal,
               body: JSON.stringify({
                 provider: {
-                  type: target.provider.type,
-                  baseURL: target.provider.baseURL,
-                  apiKey: target.apiKey
+                  type: activeTurnTarget.provider.type,
+                  baseURL: activeTurnTarget.provider.baseURL,
+                  apiKey: activeTurnTarget.apiKey
                 },
-                model: target.model.id,
+                model: activeTurnTarget.model.id,
                 messages: loopMessages,
                 images: turnImages,
                 files: turn === 0 ? files : []
@@ -640,6 +656,7 @@ class ChatService {
                   }
                 }
                 const cleanVisible = stripToolCallBlocks(visible);
+                turnVisibleText = cleanVisible;
                 if (cleanVisible) {
                   ensureTextBlock().text = cleanVisible;
                 }
@@ -697,6 +714,7 @@ class ChatService {
               if (!result.success) throw new Error(result.error || 'Model request failed');
               turnRawText = result.content || '';
               const clean = stripToolCallBlocks(turnRawText);
+              turnVisibleText = clean;
               if (clean) {
                 ensureTextBlock().text = clean;
                 assistantMessage.content = assistantMessage.blocks
@@ -713,7 +731,9 @@ class ChatService {
             }
             const errStatus = attemptErr?.status || responseStatus;
             const isCtxErr = isContextLengthError(attemptErr, errStatus);
-            if ((!isTransientModelError(attemptErr, errStatus) && !isCtxErr) || attempt >= maxTransientRetries) {
+            const isNetworkErr = /failed to fetch|networkerror|econnrefused|fetch failed/i.test(String(attemptErr?.message || ''));
+            const canFallback = !localVisionTarget && (isTransientModelError(attemptErr, errStatus) || isNetworkErr) && (fallbackIdx + 1 < fallbackChain.length);
+            if (!canFallback && (!isTransientModelError(attemptErr, errStatus) && !isCtxErr) || attempt >= maxTransientRetries) {
               throw attemptErr;
             }
 
@@ -727,6 +747,18 @@ class ChatService {
               .filter((b) => b.type === 'thinking')
               .map((b) => b.text)
               .join('\n\n');
+
+            if (canFallback) {
+              fallbackIdx += 1;
+              const nextTarget = fallbackChain[fallbackIdx];
+              assistantMessage.executionSteps.push({
+                label: `Fallback -> ${nextTarget.provider.name}`,
+                detail: nextTarget.model.id,
+                status: 'completed'
+              });
+              if (onUpdate) onUpdate(conv);
+              continue;
+            }
 
             if (isCtxErr) {
               const targetChars = Math.max(6000, 14000 - attempt * 3000);
@@ -748,6 +780,9 @@ class ChatService {
         const rawCalls = parseToolCalls(turnRawText);
         const toolCalls = rawCalls.length > 0 ? rawCalls : parseToolCalls(turnThinkingText);
         if (toolCalls.length === 0) {
+          if (typeof onAssistantText === 'function') {
+            try { onAssistantText(turnVisibleText, { turn, final: true, raw: turnRawText }); } catch (_) { }
+          }
           if (!assistantMessage.content && !isFinalSynthesisTurn && emptyResponseRetries < 2) {
             emptyResponseRetries += 1;
             if (turnImages.length > 0 && !turnRawText && !turnThinkingText) {
@@ -766,6 +801,18 @@ class ChatService {
           break;
         }
 
+        // Tool-call turns often include a long spoken-style preamble. Keep the
+        // execution trace in tool blocks and show the user only the final result.
+        assistantMessage.blocks.splice(turnBlockStart);
+        assistantMessage.content = assistantMessage.blocks
+          .filter((block) => block.type === 'text')
+          .map((block) => block.text)
+          .join('\n\n');
+        assistantMessage.thinking = assistantMessage.blocks
+          .filter((block) => block.type === 'thinking')
+          .map((block) => block.text)
+          .join('\n\n');
+
         const UI_SEQUENTIAL_TOOLS = new Set(['robot', 'windowsOperator', 'ghost', 'playwright', 'browserUse', 'stagehand']);
         const hasSequentialUi = toolCalls.some((c) =>
           UI_SEQUENTIAL_TOOLS.has(c.tool) ||
@@ -778,13 +825,23 @@ class ChatService {
           if (
             toolCall.tool !== 'chatTool' &&
             toolCall.tool !== 'questionTool' &&
-            !(tools.includes(toolCall.tool) || (toolCall.tool === 'searchTool' && tools.includes('webSearch')))
+            !(enabledTools.includes(toolCall.tool) || (toolCall.tool === 'searchTool' && enabledTools.includes('webSearch')))
           ) {
             const stepLabel = `${toolCall.tool}.${toolCall.action}() → disabled`;
             assistantMessage.blocks.push({ type: 'tool', label: stepLabel, status: 'failed' });
             assistantMessage.executionSteps.push(stepLabel);
             if (onUpdate) onUpdate(conv);
             return `[Tool Result for ${toolCall.tool}.${toolCall.action}]\nError: this tool is disabled. Enable it in the Tools menu before using it.`;
+          }
+
+          if (requiresFreshDesktopScreen(toolCall.tool, toolCall.action) && !desktopScreenObserved) {
+            const reason = 'Action blocked to prevent guessing. Inspect the current desktop first with windowsOperator.seeScreen({"includeOcr":true}), then choose an action using the returned screen context.';
+            const stepLabel = `${toolCall.tool}.${toolCall.action}() → waiting for screen inspection`;
+            const toolBlock = { type: 'tool', label: stepLabel, status: 'failed', result: reason };
+            assistantMessage.blocks.push(toolBlock);
+            assistantMessage.executionSteps.push(stepLabel);
+            if (onUpdate) onUpdate(conv);
+            return `[Tool Result for ${toolCall.tool}.${toolCall.action}]\n${reason}`;
           }
 
           if (toolCall.tool === 'subAgent') {
@@ -875,7 +932,7 @@ class ChatService {
                   role: t?.role || 'Specialist Sub-Agent',
                   task: t?.task || t?.prompt || String(t || ''),
                   selectedModel,
-                  activeTools: Array.isArray(t?.tools) && t.tools.length > 0 ? t.tools : activeTools,
+                  activeTools: Array.isArray(t?.tools) && t.tools.length > 0 ? t.tools : enabledTools,
                   signal: abortController.signal
                 })
               )
@@ -991,21 +1048,33 @@ class ChatService {
             const qBlock = { type: 'tool', label: `${stepLabel} → waiting for user`, status: 'running' };
             assistantMessage.blocks.push(qBlock);
             assistantMessage.executionSteps.push(qBlock.label);
-            assistantMessage.questionRequest = {
-              id: qId,
-              title,
-              questions,
-              status: 'pending'
-            };
-            if (onUpdate) onUpdate(conv);
 
-            const answerPayload = await new Promise((resolve, reject) => {
-              if (abortController.signal.aborted) {
-                reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-                return;
-              }
-              this.pendingQuestions.set(qId, { resolve, reject });
-            });
+            let answerPayload;
+            if (typeof window !== 'undefined' && typeof window.__openanchorVoiceQuestionHandler === 'function') {
+              if (onUpdate) onUpdate(conv);
+              answerPayload = await window.__openanchorVoiceQuestionHandler({
+                id: qId,
+                title,
+                questions,
+                signal: abortController.signal
+              });
+            } else {
+              assistantMessage.questionRequest = {
+                id: qId,
+                title,
+                questions,
+                status: 'pending'
+              };
+              if (onUpdate) onUpdate(conv);
+
+              answerPayload = await new Promise((resolve, reject) => {
+                if (abortController.signal.aborted) {
+                  reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+                  return;
+                }
+                this.pendingQuestions.set(qId, { resolve, reject });
+              });
+            }
 
             const resolvedRequest = {
               ...assistantMessage.questionRequest,
@@ -1096,11 +1165,7 @@ class ChatService {
           if (onUpdate) onUpdate(conv);
 
           const startedAt = Date.now();
-          const sec = this.getSecuritySettings();
-          const toolOptions = {
-            sandboxed: sec.sandboxEnabled,
-            guardrails: sec.guardrailsEnabled
-          };
+          const toolOptions = {};
           const isFileMutation = toolCall.tool === 'fsTool' &&
             ['writeFile', 'appendFile', 'deleteFile'].includes(toolCall.action);
           const firstParam = Array.isArray(toolCall.params) ? toolCall.params[0] : toolCall.params;
@@ -1185,6 +1250,11 @@ class ChatService {
           });
 
           const rawResult = toolRes?.result ?? toolRes;
+          if (toolCall.tool === 'windowsOperator' && ['seeScreen', 'seeScreenRegion'].includes(toolCall.action)) {
+            desktopScreenObserved = Boolean(toolRes?.success && rawResult && typeof rawResult.screenText === 'string');
+          } else if (toolRes?.success && requiresFreshDesktopScreen(toolCall.tool, toolCall.action)) {
+            desktopScreenObserved = false;
+          }
           if (toolRes?.success && rawResult && typeof rawResult === 'object') {
             const b64 = rawResult.base64 || rawResult.imageBase64 || rawResult.screenshot;
             if (typeof b64 === 'string' && b64.length > 100) {
