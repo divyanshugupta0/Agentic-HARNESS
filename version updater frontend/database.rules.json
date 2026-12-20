@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "updaterAdmins": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
+      }
+    },
+    "updater": {
+      "active": {
+        ".read": true,
+        ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
+        ".validate": "newData.hasChildren(['version', 'downloadUrl', 'latestYmlUrl', 'fileName', 'sha512', 'publishedAt'])"
+      },
+      "releases": {
+        ".read": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
+        ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true"
+      }
+    }
+  }
+}

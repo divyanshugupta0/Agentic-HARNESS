@@ -19,7 +19,7 @@ const config = {
 };
 
 const isConfigured = Object.values(config).every((value) => typeof value === 'string' && value.trim());
-const firebaseApp = isConfigured
+export const firebaseApp = isConfigured
   ? (getApps().length ? getApp() : initializeApp(config))
   : null;
 const firebaseAuth = firebaseApp ? getAuth(firebaseApp) : null;
@@ -100,6 +100,12 @@ export const authService = {
     const auth = await requireAuth();
     if (!auth.currentUser) throw new Error('Sign in to continue.');
     return auth.currentUser.getIdToken();
+  },
+
+  async getCurrentUserId() {
+    const auth = await requireAuth();
+    if (!auth.currentUser) throw new Error('Sign in to continue.');
+    return auth.currentUser.uid;
   },
 
   async signOut() {

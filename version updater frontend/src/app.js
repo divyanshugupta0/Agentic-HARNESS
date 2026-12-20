@@ -216,11 +216,9 @@ export function mountApp(rootElement) {
       renderAllData();
       showToast(error.message || 'Unable to load the release registry.', 'error');
       if (error.status === 401 || error.status === 403) {
-        authMsg.textContent = error.status === 403
-          ? 'This Firebase account is not authorized to manage Open Anchor releases.'
-          : 'Your sign-in expired. Please sign in again.';
+        authMsg.textContent = error.message || 'Your sign-in expired. Please sign in again.';
         authMsg.style.color = 'var(--status-error)';
-        await authService.signOut();
+        if (error.status === 401) await authService.signOut();
       }
     }
   }

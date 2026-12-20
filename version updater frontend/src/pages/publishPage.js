@@ -320,8 +320,8 @@ export function bindPublishEvents({ onSwitchTab, onPublish }) {
       hasErrors = true;
     }
 
-    if (fileSizeRaw && (Number.isNaN(Number(fileSizeRaw)) || Number(fileSizeRaw) < 0)) {
-      setFieldError('fileSize', 'Installer size must be a non-negative number of bytes.');
+    if (fileSizeRaw && (!Number.isSafeInteger(Number(fileSizeRaw)) || Number(fileSizeRaw) <= 0)) {
+      setFieldError('fileSize', 'Installer size must be a positive number of bytes.');
       hasErrors = true;
     }
 
