@@ -3,9 +3,10 @@ import {
   browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
+  getRedirectResult,
   setPersistence,
   signInWithEmailAndPassword,
-  signInWithPopup,
+  signInWithRedirect,
   signOut,
   onAuthStateChanged
 } from '@firebase/auth';
@@ -78,8 +79,18 @@ export const authService = {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     try {
-      const result = await signInWithPopup(auth, provider);
-      return normalizeUser(result.user);
+      await signInWithRedirect(auth, provider);
+    } catch (error) {
+      throw readableAuthError(error);
+    }
+  },
+
+  async completeRedirectSignIn() {
+    if (!firebaseAuth) return null;
+    const auth = await requireAuth();
+    try {
+      const result = await getRedirectResult(auth);
+      return normalizeUser(result?.user);
     } catch (error) {
       throw readableAuthError(error);
     }

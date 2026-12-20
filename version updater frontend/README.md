@@ -2,7 +2,7 @@
 
 ## Firebase setup
 
-The portal uses Firebase Authentication for email/password and Google sign-in. Create the administrator account in Firebase Authentication; the portal has no demo login or public sign-up flow.
+The portal uses Firebase Authentication for email/password and Google sign-in. Google sign-in uses a redirect flow to work with cross-origin opener policies. Create the administrator account in Firebase Authentication; the portal has no demo login or public sign-up flow.
 
 Set these variables in the static site's **build environment**:
 

@@ -331,8 +331,7 @@ export function mountApp(rootElement) {
     button.textContent = 'Connecting to Google…';
     if (authMsg) authMsg.textContent = '';
     try {
-      const session = await authService.signInWithGoogle();
-      applyAuthState(session);
+      await authService.signInWithGoogle();
     } catch (err) {
       if (authMsg) {
         authMsg.textContent = err.message;
@@ -409,4 +408,11 @@ export function mountApp(rootElement) {
   syncNavigationControls();
   applyAuthState(state.user);
   authService.onAuthStateChanged(applyAuthState);
+  authService.completeRedirectSignIn().catch((err) => {
+    if (authMsg) {
+      authMsg.textContent = err.message;
+      authMsg.style.color = 'var(--status-error)';
+    }
+    showToast(err.message, 'error');
+  });
 }
