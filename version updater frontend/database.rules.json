@@ -23,7 +23,40 @@
         ".read": true,
         ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
         "$skillId": {
-          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'toolCategories', 'publishedAt', 'publishedBy']) && newData.child('id').val() === $skillId"
+          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'toolCategories', 'publishedAt', 'publishedBy']) && newData.child('id').val() === $skillId",
+          "id": {
+            ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]+(-[a-z0-9]+)*$/) && newData.val().length <= 64"
+          },
+          "name": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100"
+          },
+          "version": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 64"
+          },
+          "category": {
+            ".validate": "newData.isString() && (newData.val() === 'workspace' || newData.val() === 'web' || newData.val() === 'desktop' || newData.val() === 'system' || newData.val() === 'agents' || newData.val() === 'interaction')"
+          },
+          "description": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500"
+          },
+          "instructions": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 20000"
+          },
+          "toolCategories": {
+            ".validate": "newData.hasChildren() && newData.numChildren() > 0",
+            "$index": {
+              ".validate": "newData.isString() && (newData.val() === 'workspace' || newData.val() === 'web' || newData.val() === 'desktop' || newData.val() === 'system' || newData.val() === 'agents' || newData.val() === 'interaction')"
+            }
+          },
+          "publishedAt": {
+            ".validate": "newData.isNumber() && newData.val() > 0"
+          },
+          "publishedBy": {
+            ".validate": "auth != null && newData.isString() && newData.val() === auth.uid"
+          },
+          "$other": {
+            ".validate": "false"
+          }
         }
       },
       "versions": {

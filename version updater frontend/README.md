@@ -16,7 +16,7 @@ VITE_FIREBASE_DATABASE_URL=https://your-project-default-rtdb.firebaseio.com
 
 In Firebase Console, enable Email/Password and Google providers, register the deployed portal domain under Authentication's authorized domains, create the administrator account, and enable Realtime Database. Deploy the rules in `database.rules.json` to Realtime Database. Then add `updaterAdmins/<FIREBASE_AUTH_UID>` with the boolean value `true` in the database data view. The UID is available in Firebase Authentication for the administrator account.
 
-The active release is publicly readable at `<VITE_FIREBASE_DATABASE_URL>/updater/active.json`; only UIDs listed under `updaterAdmins` can read or change release history. `VITE_` values are public client configuration, not secrets.
+The active release is publicly readable at `<VITE_FIREBASE_DATABASE_URL>/updater/active.json`; only UIDs listed under `updaterAdmins` can read or change release history. Published skill manifests are publicly readable under `skills/active` for the app marketplace, while publishing remains restricted to updater admins. The app maps each skill's allowed categories to built-in tools; skill manifests do not execute downloaded code. `VITE_` values are public client configuration, not secrets.
 
 ## Render static site
 

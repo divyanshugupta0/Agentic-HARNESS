@@ -4,6 +4,7 @@ import { chatService } from './chatService.js';
 import { api } from './api.js';
 import { buildProgressiveToolSystemPrompt, parseToolCalls, processProgressiveToolCall, stripToolCallBlocks } from '../utils/toolLoop.js';
 import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools.js';
+import { skillMarketplaceService } from './skillMarketplaceService.js';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
@@ -467,10 +468,12 @@ export async function executeLiveSubAgent({
 
   try {
     const enabledToolIds = getEnabledTools(activeTools).filter((t) => t !== 'subAgent');
+    const installedSkills = skillMarketplaceService.getInstalledSkills();
     const toolPrompt = buildProgressiveToolSystemPrompt(
       enabledToolIds,
       projectRoot,
-      task
+      task,
+      installedSkills
     );
     const discoveredTools = new Set();
     const needsDesktopLock = isDesktopUiSubAgentTask(task, activeTools);
@@ -499,7 +502,8 @@ export async function executeLiveSubAgent({
             tc,
             enabledToolIds,
             discoveredTools,
-            discoveredAtTurnStart
+            discoveredAtTurnStart,
+            installedSkills
           );
           if (toolAccess.handled) {
             results.push(toolAccess.result);
@@ -600,10 +604,12 @@ export async function messageLiveSubAgent({
 
   try {
     const enabledToolIds = getEnabledTools(activeTools).filter((t) => t !== 'subAgent');
+    const installedSkills = skillMarketplaceService.getInstalledSkills();
     const toolPrompt = buildProgressiveToolSystemPrompt(
       enabledToolIds,
       projectRoot,
-      instruction
+      instruction,
+      installedSkills
     );
     const discoveredTools = new Set();
     let prompt = `Previous Output:\n${existing.output || 'None'}\n\nNew Instruction from Coordinator:\n${instruction}`;
@@ -629,7 +635,8 @@ export async function messageLiveSubAgent({
           tc,
           enabledToolIds,
           discoveredTools,
-          discoveredAtTurnStart
+          discoveredAtTurnStart,
+          installedSkills
         );
         if (toolAccess.handled) {
           results.push(toolAccess.result);
@@ -719,6 +726,7 @@ export async function runMultiAgentWorkflow({
   emitEdge('coordinator', 'planner', 'design plan', coordOut);
 
   // 2. Researcher & Planner in parallel
+  const installedSkills = skillMarketplaceService.getInstalledSkills();
   emitNode('researcher', { status: 'running', output: 'Analyzing context...' });
   emitNode('planner', { status: 'running', output: 'Drafting execution plan...' });
 
@@ -735,7 +743,7 @@ export async function runMultiAgentWorkflow({
     }),
     callAgentLlm(
       target,
-      `${buildProgressiveToolSystemPrompt(getEnabledTools(activeTools), projectRoot, goal)}\nYou are the Planner Agent. Produce a concise step-by-step plan based on the enabled skill categories. Do not call tools; the Executor will discover and invoke required capabilities.`,
+      `${buildProgressiveToolSystemPrompt(getEnabledTools(activeTools), projectRoot, goal, installedSkills)}\nYou are the Planner Agent. Produce a concise step-by-step plan based on the enabled skill categories. Do not call tools; the Executor will discover and invoke required capabilities.`,
       `Goal: ${goal}\nCoordinator brief:\n${coordOut}`,
       signal
     ).then((res) => {
@@ -748,7 +756,7 @@ export async function runMultiAgentWorkflow({
   // 3. Executor (can invoke real tools up to 3 turns)
   emitNode('executor', { status: 'running', output: 'Executing plan & tools...' });
   const enabledToolIds = getEnabledTools(activeTools);
-  const toolPrompt = buildProgressiveToolSystemPrompt(enabledToolIds, projectRoot, goal);
+  const toolPrompt = buildProgressiveToolSystemPrompt(enabledToolIds, projectRoot, goal, installedSkills);
   const discoveredTools = new Set();
   let execInput = `Goal: ${goal}\n\nResearcher findings:\n${researchOut}\n\nPlanner steps:\n${planOut}\n\nExecute any needed tool_calls or summarize what was performed.`;
   let execOut = '';
@@ -774,7 +782,8 @@ export async function runMultiAgentWorkflow({
         tc,
         enabledToolIds,
         discoveredTools,
-        discoveredAtTurnStart
+        discoveredAtTurnStart,
+        installedSkills
       );
       if (toolAccess.handled) {
         toolLogs.push(toolAccess.result);

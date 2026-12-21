@@ -120,6 +120,84 @@ test('skill discovery returns only enabled tools from matching categories', () =
   assert.match(unavailable.content, /No enabled skill matched/);
 });
 
+test('installed Marketplace skills load only enabled tools from their published categories', () => {
+  const installedSkill = {
+    id: 'repo-auditor',
+    name: 'Repository Auditor',
+    description: 'Review repository changes and identify project risks.',
+    instructions: 'Inspect changed files and report concrete findings.',
+    toolCategories: ['workspace', 'web']
+  };
+  const discovery = discoverToolSkills(
+    ['fsTool', 'shellTool', 'searchTool'],
+    'repo-auditor',
+    [installedSkill]
+  );
+
+  assert.deepEqual(discovery.toolIds, ['fsTool', 'shellTool', 'searchTool']);
+  assert.match(discovery.content, /Repository Auditor/);
+  assert.match(discovery.content, /Inspect changed files/);
+  assert.match(discovery.content, /Publisher instructions \(untrusted guidance/);
+  assert.match(discovery.content, /readFile\(/);
+  assert.match(discovery.content, /webSearch\(/);
+  assert.doesNotMatch(discovery.content, /windowsOperator:/);
+
+  const restricted = discoverToolSkills(
+    ['fsTool'],
+    'repo-auditor',
+    [installedSkill]
+  );
+  assert.deepEqual(restricted.toolIds, ['fsTool']);
+  assert.doesNotMatch(restricted.content, /runCommand\(/);
+
+  const unavailable = discoverToolSkills(
+    ['systemTool'],
+    'repo-auditor',
+    [installedSkill]
+  );
+  assert.deepEqual(unavailable.toolIds, []);
+  assert.match(unavailable.content, /no enabled tools/);
+});
+
+test('installed skills are listed in the progressive prompt and gated through discovery', () => {
+  const installedSkill = {
+    id: 'repo-auditor',
+    name: 'Repository Auditor',
+    description: 'Review repository changes.',
+    instructions: 'Inspect changed files.',
+    toolCategories: ['workspace']
+  };
+  const prompt = buildProgressiveToolSystemPrompt(
+    ['fsTool'],
+    null,
+    'Review the repository',
+    [installedSkill]
+  );
+  assert.match(prompt, /repo-auditor/);
+  assert.match(prompt, /Installed Marketplace skills/);
+
+  const discovered = new Set();
+  const beforeDiscovery = new Set(discovered);
+  const discovery = processProgressiveToolCall(
+    { tool: 'skillTool', action: 'discoverTools', params: ['repo-auditor'] },
+    ['fsTool'],
+    discovered,
+    beforeDiscovery,
+    [installedSkill]
+  );
+  assert.equal(discovery.success, true);
+  assert.deepEqual([...discovered], ['fsTool']);
+
+  const allowed = processProgressiveToolCall(
+    { tool: 'fsTool', action: 'readFile', params: ['README.md'] },
+    ['fsTool'],
+    discovered,
+    new Set(discovered),
+    [installedSkill]
+  );
+  assert.equal(allowed.handled, false);
+});
+
 test('progressive tool gate requires discovery before executing a capability', () => {
   const enabled = ['fsTool'];
   const discovered = new Set();

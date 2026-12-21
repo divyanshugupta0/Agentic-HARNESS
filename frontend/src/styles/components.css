@@ -1709,6 +1709,85 @@
   border-top: 1px solid var(--border-subtle);
 }
 
+.marketplace__skills-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.marketplace__skills-help svg {
+  flex: 0 0 auto;
+  color: var(--status-success);
+}
+
+.marketplace__skills-help span {
+  flex: 1;
+}
+
+.marketplace__skills-error {
+  color: var(--status-error);
+  font-size: 13px;
+  margin: 0 0 12px;
+}
+
+.marketplace__skills-error-state {
+  border-color: var(--status-error);
+}
+
+.marketplace__skill-card .plugin-card__body {
+  min-width: 0;
+}
+
+.marketplace__skill-card .plugin-card__footer {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.plugin-card__version {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.marketplace__skill-tools,
+.marketplace__skill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.marketplace__skill-instructions {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.marketplace__skill-instructions summary {
+  cursor: pointer;
+}
+
+.marketplace__skill-instructions pre {
+  max-height: 220px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ==========================================================================
    Auth: Modal & Form Styles
    ========================================================================== */

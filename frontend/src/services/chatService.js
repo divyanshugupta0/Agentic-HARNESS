@@ -11,6 +11,7 @@ import { createDiagnostic, ERROR_CATEGORIES } from '../utils/diagnostics.js';
 import { buildProgressiveToolSystemPrompt, getToolCallBatchSignature, parseToolCalls, processProgressiveToolCall, shouldSuppressRepeatedToolCallBatch, stripToolCallBlocks } from '../utils/toolLoop.js';
 import { formatDisplayValue, formatExecutionStep } from '../utils/displayFormatters.js';
 import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools.js';
+import { skillMarketplaceService } from './skillMarketplaceService.js';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 const CHAT_STORAGE_KEY = 'agentic_harness_conversations';
@@ -444,6 +445,7 @@ class ChatService {
 
   async sendMessage(content, { modelId = null, tools = [], images = [], files = [], onUpdate, onAssistantText } = {}) {
     const enabledTools = Array.isArray(tools) && tools.length > 0 ? tools : DEFAULT_ACTIVE_TOOLS;
+    const installedSkills = skillMarketplaceService.getInstalledSkills();
     const discoveredTools = new Set();
     let lastStreamUpdateAt = 0;
     let streamUpdateTimer = null;
@@ -605,7 +607,7 @@ class ChatService {
       });
 
       const loopMessages = [
-        { role: 'system', content: buildProgressiveToolSystemPrompt(enabledTools, activeProject, content) },
+        { role: 'system', content: buildProgressiveToolSystemPrompt(enabledTools, activeProject, content, installedSkills) },
         ...baseHistory
       ];
       const appendSteeringInstructions = () => {
@@ -1071,7 +1073,8 @@ class ChatService {
             toolCall,
             enabledTools,
             discoveredTools,
-            discoveredToolsAtTurnStart
+            discoveredToolsAtTurnStart,
+            installedSkills
           );
           if (toolAccess.handled) {
             const stepLabel = toolAccess.label;

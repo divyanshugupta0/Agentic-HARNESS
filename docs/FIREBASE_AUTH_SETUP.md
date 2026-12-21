@@ -27,3 +27,12 @@ at runtime; authorize the hostname `localhost` without a port.
 Copy `frontend/.env.example` to `frontend/.env` and set the Firebase web app's
 public configuration values. Start the Firebase profile backend using
 `backend/.env.example` as a reference. The backend verifies Firebase ID tokens.
+
+## Marketplace skills
+
+Set `VITE_FIREBASE_DATABASE_URL` in `frontend/.env` to the Realtime Database URL
+used by the version updater portal, then deploy
+`version updater frontend/database.rules.json` to that Firebase project. The
+app reads published manifests from `skills/active`; users install a manifest
+locally, and the agent can then load its instructions and allowed built-in tool
+categories. Skill manifests do not download or execute code.

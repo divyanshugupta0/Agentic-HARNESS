@@ -19,6 +19,7 @@ import { buildProgressiveToolSystemPrompt, parseToolCalls, processProgressiveToo
 import { formatDisplayValue } from '../../utils/displayFormatters.js';
 import { encodePcmWavBase64 } from '../../utils/audioEncoding.js';
 import { DEFAULT_ACTIVE_TOOLS } from '../../constants/tools.js';
+import { skillMarketplaceService } from '../../services/skillMarketplaceService.js';
 import { LiquidOrbVisualizer } from './LiquidOrbVisualizer';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -1273,7 +1274,13 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     const enabledVoiceTools = Array.isArray(activeToolsRef.current) && activeToolsRef.current.length > 0
       ? activeToolsRef.current
       : DEFAULT_ACTIVE_TOOLS;
-    const baseToolPrompt = buildProgressiveToolSystemPrompt(enabledVoiceTools, activeProject, userContent);
+    const installedSkills = skillMarketplaceService.getInstalledSkills();
+    const baseToolPrompt = buildProgressiveToolSystemPrompt(
+      enabledVoiceTools,
+      activeProject,
+      userContent,
+      installedSkills
+    );
     const liveVoiceInstruction =
       'You are in Live Voice Mode. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Respond directly and concisely in the language they used. Do not print a transcript, transcription label, or language description. If the user asks for a desktop action, use the available tools and keep narration to a minimum.';
     const loopMessages = [
@@ -1368,7 +1375,8 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
             tc,
             enabledVoiceTools,
             discoveredTools,
-            discoveredAtTurnStart
+            discoveredAtTurnStart,
+            installedSkills
           );
           if (toolAccess.handled) {
             results.push(toolAccess.result);
