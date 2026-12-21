@@ -25,13 +25,13 @@ export function renderSkillsPageMarkup() {
               Publish Agent Skill
             </h2>
           </div>
-          <span class="pill pill-channel">Signed · Versioned Tool Bundle</span>
+          <span class="pill pill-channel">Firebase · Versioned Tool Bundle</span>
         </div>
 
         <div class="quick-fill-banner skills-publish-note">
           <div class="quick-fill-info">
             <span class="skills-note-icon" aria-hidden="true">i</span>
-            <span>Bundles register tools already shipped with the app. New tool implementations require a signed app release; portal bundles never execute downloaded code.</span>
+            <span>Bundles register tool IDs already shipped with the app. New implementations must be included in an app release; database entries contain no executable code.</span>
           </div>
         </div>
 

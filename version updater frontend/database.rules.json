@@ -23,7 +23,7 @@
         ".read": true,
         ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
         "$skillId": {
-          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'tools', 'toolCategories', 'publishedAt', 'publishedBy', 'signature']) && newData.child('id').val() === $skillId",
+          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'tools', 'toolCategories', 'publishedAt', 'publishedBy']) && newData.child('id').val() === $skillId",
           "id": {
             ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]+(-[a-z0-9]+)*$/) && newData.val().length <= 64"
           },
@@ -59,9 +59,6 @@
           },
           "publishedBy": {
             ".validate": "auth != null && newData.isString() && newData.val() === auth.uid"
-          },
-          "signature": {
-            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2048"
           },
           "$other": {
             ".validate": "false"

@@ -224,7 +224,7 @@ export function Marketplace() {
             <div className="marketplace__skills-help">
               <ShieldCheck size={18} />
               <span>
-                Installed skills register their signed tool list in the assistant. Implementations ship
+                Installed skills register their published tool list in the assistant. Implementations ship
                 with the app; Marketplace bundles cannot execute downloaded code.
               </span>
               <Button

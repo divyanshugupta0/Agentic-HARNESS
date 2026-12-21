@@ -1,7 +1,6 @@
 import { get, ref, update } from '@firebase/database';
 import { canonicalKey, canonicalVersion, compareSemver, isValidSemver } from '../utils/semver.js';
 import { getUpdaterDatabase, requireUpdaterAdmin } from './updaterAdmin.js';
-import { authService } from './firebase.js';
 
 export const SKILL_TOOL_CATEGORIES = [
   {
@@ -58,7 +57,6 @@ const CATEGORY_IDS = new Set(SKILL_TOOL_CATEGORIES.map(({ id }) => id));
 const TOOL_CATEGORY_BY_ID = new Map(
   SKILL_TOOL_CATEGORIES.flatMap(({ id, tools }) => tools.map((tool) => [tool.id, id]))
 );
-const API_BASE_URL = String(import.meta.env.VITE_AUTH_API_URL || '').replace(/\/+$/, '');
 
 function normalizeSkill(payload = {}) {
   const id = String(payload.id || '').trim().toLowerCase();
@@ -115,34 +113,6 @@ function normalizeSkill(payload = {}) {
   };
 }
 
-async function signSkillManifest(skill) {
-  if (!API_BASE_URL) {
-    throw new Error('Skill publishing needs VITE_AUTH_API_URL configured for the signing service.');
-  }
-  const token = await authService.getIdToken();
-  const response = await fetch(`${API_BASE_URL}/api/updater/skills/sign`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`
-    },
-    body: JSON.stringify(skill)
-  });
-  let signedManifest;
-  try {
-    signedManifest = await response.json();
-  } catch {
-    throw new Error('The skill signing service returned an invalid response.');
-  }
-  if (!response.ok) {
-    throw new Error(signedManifest.error || `Skill signing failed with HTTP ${response.status}.`);
-  }
-  if (typeof signedManifest.signature !== 'string' || !signedManifest.signature) {
-    throw new Error('The skill signing service returned an unsigned manifest.');
-  }
-  return signedManifest;
-}
-
 async function readPublishedSkills(database) {
   const snapshot = await get(ref(database, 'skills/active'));
   return snapshot.val() || {};
@@ -157,7 +127,7 @@ export const skillService = {
 
   async publishSkill(payload) {
     const database = getUpdaterDatabase();
-    await requireUpdaterAdmin(database);
+    const uid = await requireUpdaterAdmin(database);
     const skill = normalizeSkill(payload);
     const activeSnapshot = await get(ref(database, `skills/active/${skill.id}`));
     const activeSkill = activeSnapshot.val();
@@ -165,7 +135,11 @@ export const skillService = {
       throw new Error(`Publish a version newer than the active v${activeSkill.version}.`);
     }
 
-    const manifest = await signSkillManifest(skill);
+    const manifest = {
+      ...skill,
+      publishedAt: Date.now(),
+      publishedBy: uid
+    };
     const versionKey = canonicalKey(skill.version).toLowerCase();
     await update(ref(database), {
       [`skills/active/${skill.id}`]: manifest,

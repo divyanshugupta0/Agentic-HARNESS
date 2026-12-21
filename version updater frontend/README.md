@@ -12,36 +12,26 @@ VITE_FIREBASE_AUTH_DOMAIN=your-project.firebaseapp.com
 VITE_FIREBASE_PROJECT_ID=your-project-id
 VITE_FIREBASE_APP_ID=your-firebase-web-app-id
 VITE_FIREBASE_DATABASE_URL=https://your-project-default-rtdb.firebaseio.com
-VITE_AUTH_API_URL=https://your-auth-service.example
 ```
 
 In Firebase Console, enable Email/Password and Google providers, register the deployed portal domain under Authentication's authorized domains, create the administrator account, and enable Realtime Database. Deploy the rules in `database.rules.json` to Realtime Database. Then add `updaterAdmins/<FIREBASE_AUTH_UID>` with the boolean value `true` in the database data view. The UID is available in Firebase Authentication for the administrator account.
 
-The active release is publicly readable at `<VITE_FIREBASE_DATABASE_URL>/updater/active.json`; only UIDs listed under `updaterAdmins` can read or change release history. Published skill manifests are publicly readable under `skills/active` for the app marketplace, while publishing remains restricted to updater admins. Installed skills register their signed app tool IDs; no tool code is downloaded or executed. `VITE_` values are public client configuration, not secrets.
+The active release is publicly readable at `<VITE_FIREBASE_DATABASE_URL>/updater/active.json`; only UIDs listed under `updaterAdmins` can read or change release history. Published skill manifests are publicly readable under `skills/active` for the app marketplace, while publishing remains restricted to updater admins. Installed skills register app tool IDs; no tool code is downloaded or executed. `VITE_` values are public client configuration, not secrets.
 
-## Signed tool bundles
+## Marketplace skill security
 
-The portal sends a validated tool manifest to `POST /api/updater/skills/sign`.
-The authenticated backend signs it with `SKILL_BUNDLE_PRIVATE_KEY`; the private
-key must exist only in the backend's secret environment, never in the portal or
-Firebase. Set `UPDATER_ADMIN_UIDS` on the backend to the same Firebase admin
-UIDs allowed by `updaterAdmins`.
+The static portal publishes manifests directly to Firebase after Firebase
+Authentication confirms the publisher is an updater admin. Realtime Database
+rules are the security boundary: public users can read `skills/active`, but
+only authenticated UIDs listed under `updaterAdmins` can write skill records.
+Deploy `database.rules.json` to the same Firebase project used by both portal
+and app.
 
-The app verifies each bundle with `VITE_SKILL_MARKETPLACE_PUBLIC_KEY`, a
-base64-encoded RSA SPKI public key in the app's `frontend/.env` when building
-from the repository root.
-Generate a matching key pair in a secure directory with:
-
-```powershell
-node -e "const c=require('node:crypto'),f=require('node:fs'),k=c.generateKeyPairSync('rsa',{modulusLength:3072});f.writeFileSync('skill-bundle-private.pem',k.privateKey.export({type:'pkcs8',format:'pem'}));f.writeFileSync('skill-bundle-public.b64',k.publicKey.export({type:'spki',format:'der'}).toString('base64'))"
-```
-
-Store the private PEM as the backend secret and the public base64 value in the
-app's build environment. Tool implementations are shipped in signed app
-releases; portal bundles can register only supported app tool IDs. Publish a
-new app release before adding a tool implementation that is not already shipped.
-Existing unsigned skill records must be republished with a newer version before
-the app will accept them.
+Manifests select exact tool IDs already shipped in the app. The app validates
+those IDs against its built-in tool allowlist and never downloads or executes
+tool code. Keep the Firebase rules deployed and restrictive; storing data in
+Firebase alone does not make it secure. Older category-only skill records must
+be republished with explicit tool IDs.
 
 ## Render static site
 

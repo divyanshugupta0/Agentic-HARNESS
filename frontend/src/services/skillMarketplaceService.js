@@ -2,7 +2,6 @@ import { get, getDatabase as createFirebaseDatabase, ref } from 'firebase/databa
 import { firebaseApp, isFirebaseConfigured } from '../firebase/firebaseConfig.js';
 import { BUILTIN_TOOLS } from '../constants/tools.js';
 import { TOOL_SKILL_CATEGORIES } from '../utils/toolLoop.js';
-import { verifySignedSkillBundle } from '../utils/signedSkillBundle.js';
 
 export const SKILL_CATEGORY_LABELS = Object.freeze({
   workspace: 'Workspace & coding',
@@ -17,9 +16,7 @@ const SKILL_CATEGORY_IDS = new Set(Object.keys(SKILL_CATEGORY_LABELS));
 const BUILTIN_TOOL_IDS = new Set(BUILTIN_TOOLS.map(({ id }) => id));
 const INSTALLED_SKILLS_KEY = 'agentic_harness_installed_skills';
 const DATABASE_URL = String(import.meta.env?.VITE_FIREBASE_DATABASE_URL || '').trim();
-const PUBLIC_SIGNING_KEY = String(import.meta.env?.VITE_SKILL_MARKETPLACE_PUBLIC_KEY || '').trim();
 const SEMVER_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-let installedSkillsWarning = '';
 
 function normalizeSkillManifest(skill) {
   if (!skill || typeof skill !== 'object' || Array.isArray(skill)) {
@@ -34,7 +31,6 @@ function normalizeSkillManifest(skill) {
   const instructions = String(skill.instructions || '').trim();
   const publishedAt = Number(skill.publishedAt);
   const publishedBy = String(skill.publishedBy || '').trim();
-  const signature = String(skill.signature || '').trim();
   const tools = [...new Set(
     (Array.isArray(skill.tools) ? skill.tools : [])
       .map((item) => String(item || '').trim())
@@ -78,8 +74,8 @@ function normalizeSkillManifest(skill) {
   ) {
     throw new Error(`The skill "${id}" has tool categories that do not match its registered tools.`);
   }
-  if (!publishedBy || !signature) {
-    throw new Error(`The skill "${id}" is missing its publisher signature.`);
+  if (!publishedBy) {
+    throw new Error(`The skill "${id}" is missing its publisher ID.`);
   }
 
   return {
@@ -92,14 +88,8 @@ function normalizeSkillManifest(skill) {
     tools,
     toolCategories,
     publishedAt,
-    publishedBy,
-    signature
+    publishedBy
   };
-}
-
-async function verifyAndNormalizeSkill(skill) {
-  await verifySignedSkillBundle(skill, PUBLIC_SIGNING_KEY);
-  return normalizeSkillManifest(skill);
 }
 
 function getSkillDatabase() {
@@ -112,9 +102,8 @@ function getSkillDatabase() {
   return createFirebaseDatabase(firebaseApp, DATABASE_URL);
 }
 
-async function readInstalledSkills() {
+function readInstalledSkills() {
   const stored = localStorage.getItem(INSTALLED_SKILLS_KEY);
-  installedSkillsWarning = '';
   if (!stored) return [];
 
   let parsed;
@@ -126,20 +115,7 @@ async function readInstalledSkills() {
   if (!Array.isArray(parsed)) {
     throw new Error('Installed skills data is invalid. Remove the corrupted Marketplace skills data and try again.');
   }
-  const skills = [];
-  const rejected = [];
-  for (const manifest of parsed) {
-    try {
-      skills.push(await verifyAndNormalizeSkill(manifest));
-    } catch (error) {
-      rejected.push(error);
-    }
-  }
-  if (rejected.length > 0) {
-    installedSkillsWarning = `Skipped ${rejected.length} unverified installed skill${rejected.length === 1 ? '' : 's'}: ${rejected[0].message}`;
-    console.error(installedSkillsWarning);
-  }
-  return skills;
+  return parsed.map(normalizeSkillManifest);
 }
 
 function writeInstalledSkills(skills) {
@@ -167,15 +143,13 @@ export const skillMarketplaceService = {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error('The published skills registry has an invalid format.');
     }
-    const skills = await Promise.all(Object.values(value).map(verifyAndNormalizeSkill));
+    const skills = Object.values(value).map(normalizeSkillManifest);
     return skills.sort((a, b) => a.name.localeCompare(b.name));
   },
 
   async getInstalledSkills({ strict = false } = {}) {
     try {
-      const skills = await readInstalledSkills();
-      if (strict && installedSkillsWarning) throw new Error(installedSkillsWarning);
-      return skills;
+      return readInstalledSkills();
     } catch (error) {
       console.error('Unable to load installed Marketplace skills:', error);
       if (strict) throw error;
@@ -184,8 +158,8 @@ export const skillMarketplaceService = {
   },
 
   async installSkill(skill) {
-    const manifest = await verifyAndNormalizeSkill(skill);
-    const installed = await readInstalledSkills();
+    const manifest = normalizeSkillManifest(skill);
+    const installed = readInstalledSkills();
     const next = installed.filter((item) => item.id !== manifest.id);
     next.push(manifest);
     writeInstalledSkills(next);
@@ -193,7 +167,7 @@ export const skillMarketplaceService = {
   },
 
   async uninstallSkill(skillId) {
-    const installed = await readInstalledSkills();
+    const installed = readInstalledSkills();
     const next = installed.filter((item) => item.id !== skillId);
     writeInstalledSkills(next);
     return next;
