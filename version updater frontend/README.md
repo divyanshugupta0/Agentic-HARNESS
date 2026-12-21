@@ -16,7 +16,7 @@ VITE_FIREBASE_DATABASE_URL=https://your-project-default-rtdb.firebaseio.com
 
 In Firebase Console, enable Email/Password and Google providers, register the deployed portal domain under Authentication's authorized domains, create the administrator account, and enable Realtime Database. Deploy the rules in `database.rules.json` to Realtime Database. Then add `updaterAdmins/<FIREBASE_AUTH_UID>` with the boolean value `true` in the database data view. The UID is available in Firebase Authentication for the administrator account.
 
-The active release is publicly readable at `<VITE_FIREBASE_DATABASE_URL>/updater/active.json`; only UIDs listed under `updaterAdmins` can read or change release history. Published skill manifests are publicly readable under `skills/active` for the app marketplace, while publishing remains restricted to updater admins. Installed skills register app tool IDs; no tool code is downloaded or executed. `VITE_` values are public client configuration, not secrets.
+The active release is publicly readable at `<VITE_FIREBASE_DATABASE_URL>/updater/active.json`; only UIDs listed under `updaterAdmins` can read or change release history. Published skill manifests and JavaScript bundles are publicly readable by the app, while publishing remains restricted to updater admins. `VITE_` values are public client configuration, not secrets.
 
 ## Marketplace skill security
 
@@ -27,11 +27,23 @@ only authenticated UIDs listed under `updaterAdmins` can write skill records.
 Deploy `database.rules.json` to the same Firebase project used by both portal
 and app.
 
-Manifests select exact tool IDs already shipped in the app. The app validates
-those IDs against its built-in tool allowlist and never downloads or executes
-tool code. Keep the Firebase rules deployed and restrictive; storing data in
-Firebase alone does not make it secure. Older category-only skill records must
-be republished with explicit tool IDs.
+The portal accepts a ZIP containing a root `tool-bundle.json` and one root-level
+JavaScript entry file per tool. The manifest defines each tool's ID, display name,
+description, entry path, and JSON object-parameters schema. Tool source exports
+an async CommonJS function: `module.exports = async function(args, api) { ... }`.
+`api.callTool(toolId, action, ...params)` is the only host capability bridge.
+
+Admins choose the built-in capability IDs a bundle may call. Users do not see a
+per-tool approval prompt; the bundle is stored with those admin-defined grants.
+The app runs bundle code in an isolated browser worker without Node.js access
+and enforces the declared capability list at the host bridge. ZIPs are limited
+to 256 KB compressed, 1 MB unpacked, 64 files, 32 tools, and 128 KB per entry.
+
+Firebase Realtime Database rules are the publishing access boundary: public
+users can read active catalog records and bundles, but only authenticated UIDs
+listed under `updaterAdmins` can write them. This is not a code-signing system;
+only grant admin publishing access to trusted accounts, and keep the rules
+deployed to the same project used by the app.
 
 ## Render static site
 

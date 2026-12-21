@@ -23,7 +23,7 @@
         ".read": true,
         ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
         "$skillId": {
-          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'tools', 'toolCategories', 'publishedAt', 'publishedBy']) && newData.child('id').val() === $skillId",
+          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'tools', 'permissions', 'toolCategories', 'bundleVersionKey', 'publishedAt', 'publishedBy']) && newData.child('id').val() === $skillId",
           "id": {
             ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]+(-[a-z0-9]+)*$/) && newData.val().length <= 64"
           },
@@ -45,7 +45,21 @@
           "tools": {
             ".validate": "newData.hasChildren()",
             "$index": {
-              ".validate": "newData.isString() && (newData.val() === 'fsTool' || newData.val() === 'shellTool' || newData.val() === 'gitTool' || newData.val() === 'projectTool' || newData.val() === 'searchTool' || newData.val() === 'httpTool' || newData.val() === 'stagehand' || newData.val() === 'browserMcp' || newData.val() === 'chromeDevToolsMcp' || newData.val() === 'windowsOperator' || newData.val() === 'robot' || newData.val() === 'ghost' || newData.val() === 'systemTool' || newData.val() === 'customToolManager' || newData.val() === 'subAgent' || newData.val() === 'questionTool' || newData.val() === 'chatTool' || newData.val() === 'liveAudio')"
+              ".validate": "newData.hasChildren(['id', 'name', 'description', 'entry', 'parameters'])",
+              "id": { ".validate": "newData.isString() && newData.val().matches(/^[a-z][a-z0-9_-]*$/) && newData.val().length <= 48" },
+              "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80" },
+              "description": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500" },
+              "entry": { ".validate": "newData.isString() && newData.val().matches(/^[a-zA-Z0-9_-]+[.]js$/)" },
+              "parameters": {
+                ".validate": "newData.hasChild('type')",
+                "type": { ".validate": "newData.val() === 'object'" }
+              }
+            }
+          },
+          "permissions": {
+            ".validate": "newData.hasChildren()",
+            "$index": {
+              ".validate": "newData.isString() && (newData.val() === 'fsTool' || newData.val() === 'shellTool' || newData.val() === 'gitTool' || newData.val() === 'searchTool' || newData.val() === 'httpTool' || newData.val() === 'stagehand' || newData.val() === 'browserMcp' || newData.val() === 'chromeDevToolsMcp' || newData.val() === 'windowsOperator' || newData.val() === 'robot' || newData.val() === 'ghost' || newData.val() === 'systemTool' || newData.val() === 'liveAudio')"
             }
           },
           "toolCategories": {
@@ -60,6 +74,9 @@
           "publishedBy": {
             ".validate": "auth != null && newData.isString() && newData.val() === auth.uid"
           },
+          "bundleVersionKey": {
+            ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9._-]+$/) && newData.val().length <= 64"
+          },
           "$other": {
             ".validate": "false"
           }
@@ -68,6 +85,15 @@
       "versions": {
         ".read": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
         ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true"
+      },
+      "bundles": {
+        ".read": true,
+        ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
+        "$skillId": {
+          "$versionKey": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 350000"
+          }
+        }
       }
     }
   }

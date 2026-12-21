@@ -1,6 +1,7 @@
 import { get, ref, update } from '@firebase/database';
 import { canonicalKey, canonicalVersion, compareSemver, isValidSemver } from '../utils/semver.js';
 import { getUpdaterDatabase, requireUpdaterAdmin } from './updaterAdmin.js';
+import { parseToolBundle } from './toolBundle.js';
 
 export const SKILL_TOOL_CATEGORIES = [
   {
@@ -9,8 +10,7 @@ export const SKILL_TOOL_CATEGORIES = [
     tools: [
       { id: 'fsTool', label: 'File system' },
       { id: 'shellTool', label: 'Shell & processes' },
-      { id: 'gitTool', label: 'Git' },
-      { id: 'projectTool', label: 'Project workspace' }
+      { id: 'gitTool', label: 'Git' }
     ]
   },
   {
@@ -35,25 +35,23 @@ export const SKILL_TOOL_CATEGORIES = [
   },
   { id: 'system', label: 'System information', tools: [{ id: 'systemTool', label: 'System information' }] },
   {
-    id: 'agents',
-    label: 'Custom tools & agents',
-    tools: [
-      { id: 'customToolManager', label: 'Custom tool manager' },
-      { id: 'subAgent', label: 'Sub-agent orchestration' }
-    ]
-  },
-  {
     id: 'interaction',
     label: 'Conversation & audio',
     tools: [
-      { id: 'questionTool', label: 'Interactive questions' },
-      { id: 'chatTool', label: 'Chat controls' },
       { id: 'liveAudio', label: 'Live audio' }
     ]
   }
 ];
 
-const CATEGORY_IDS = new Set(SKILL_TOOL_CATEGORIES.map(({ id }) => id));
+export const SKILL_CATEGORIES = [
+  { id: 'workspace', label: 'Workspace & coding' },
+  { id: 'web', label: 'Web research & browser' },
+  { id: 'desktop', label: 'Desktop & UI' },
+  { id: 'system', label: 'System information' },
+  { id: 'agents', label: 'Agent orchestration' },
+  { id: 'interaction', label: 'Conversation & audio' }
+];
+const CATEGORY_IDS = new Set(SKILL_CATEGORIES.map(({ id }) => id));
 const TOOL_CATEGORY_BY_ID = new Map(
   SKILL_TOOL_CATEGORIES.flatMap(({ id, tools }) => tools.map((tool) => [tool.id, id]))
 );
@@ -89,16 +87,30 @@ function normalizeSkill(payload = {}) {
     throw new Error('Skill instructions are required and must be 20,000 characters or fewer.');
   }
 
-  const tools = [...new Set(
-    (Array.isArray(payload.tools) ? payload.tools : [])
+  const permissions = [...new Set(
+    (Array.isArray(payload.permissions) ? payload.permissions : [])
       .map((item) => String(item || '').trim())
       .filter(Boolean)
   )];
-  if (tools.length === 0 || tools.some((toolId) => !TOOL_CATEGORY_BY_ID.has(toolId))) {
-    throw new Error('Select at least one supported app tool for this skill.');
+  if (permissions.length === 0 || permissions.some((permission) => !TOOL_CATEGORY_BY_ID.has(permission)) ||
+      permissions.includes('customToolManager')) {
+    throw new Error('Select at least one supported capability, excluding the legacy custom tool manager.');
   }
+  const bundleBase64 = String(payload.bundle?.base64 || '');
+  if (!bundleBase64 || bundleBase64.length > 350000) {
+    throw new Error('Upload a valid tool ZIP bundle before publishing.');
+  }
+  let bundleBytes;
+  try {
+    const binary = atob(bundleBase64);
+    bundleBytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  } catch {
+    throw new Error('The uploaded tool bundle is not valid base64 data.');
+  }
+  const bundle = parseToolBundle(bundleBytes);
+  const tools = bundle.tools;
   const toolCategories = SKILL_TOOL_CATEGORIES
-    .filter(({ id, tools: categoryTools }) => categoryTools.some((tool) => tools.includes(tool.id)))
+    .filter(({ id, tools: categoryTools }) => categoryTools.some((tool) => permissions.includes(tool.id)))
     .map(({ id }) => id);
 
   return {
@@ -108,8 +120,10 @@ function normalizeSkill(payload = {}) {
     category,
     description,
     instructions,
-    tools: tools.sort(),
-    toolCategories
+    tools,
+    permissions: permissions.sort(),
+    toolCategories,
+    bundle: { tools, base64: bundleBase64 }
   };
 }
 
@@ -135,15 +149,18 @@ export const skillService = {
       throw new Error(`Publish a version newer than the active v${activeSkill.version}.`);
     }
 
+    const { bundle, ...manifestFields } = skill;
     const manifest = {
-      ...skill,
+      ...manifestFields,
       publishedAt: Date.now(),
       publishedBy: uid
     };
     const versionKey = canonicalKey(skill.version).toLowerCase();
+    manifest.bundleVersionKey = versionKey;
     await update(ref(database), {
       [`skills/active/${skill.id}`]: manifest,
-      [`skills/versions/${skill.id}/${versionKey}`]: manifest
+      [`skills/versions/${skill.id}/${versionKey}`]: manifest,
+      [`skills/bundles/${skill.id}/${versionKey}`]: bundle.base64
     });
     return readPublishedSkills(database);
   }

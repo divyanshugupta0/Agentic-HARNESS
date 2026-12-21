@@ -102,7 +102,8 @@ export function Marketplace() {
       skill.name,
       skill.description,
       skill.category,
-      ...skill.tools.map((toolId) => TOOL_LABELS[toolId] || toolId)
+      ...skill.tools.map((tool) => `${tool.name} ${tool.description}`),
+      ...skill.permissions.map((permission) => TOOL_LABELS[permission] || permission)
     ].some((value) => value.toLowerCase().includes(query));
   });
 
@@ -224,8 +225,8 @@ export function Marketplace() {
             <div className="marketplace__skills-help">
               <ShieldCheck size={18} />
               <span>
-                Installed skills register their published tool list in the assistant. Implementations ship
-                with the app; Marketplace bundles cannot execute downloaded code.
+                Marketplace bundles download executable JavaScript. It runs in an isolated sandbox and can
+                call only the built-in capabilities declared by the publisher.
               </span>
               <Button
                 variant="secondary"
@@ -280,9 +281,16 @@ export function Marketplace() {
                         <p className="plugin-card__desc">{skill.description}</p>
                         <span className="plugin-card__version">v{skill.version}</span>
                         <div className="marketplace__skill-tools">
-                          {skill.tools.map((toolId) => (
-                            <span className="plugin-card__badge" key={toolId}>
-                              {TOOL_LABELS[toolId] || toolId}
+                          {skill.tools.map((tool) => (
+                            <span className="plugin-card__badge" key={tool.id} title={tool.description}>
+                              {tool.name}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="marketplace__skill-tools" aria-label="Publisher-declared capabilities">
+                          {skill.permissions.map((permission) => (
+                            <span className="plugin-card__badge" key={permission}>
+                              {TOOL_LABELS[permission] || permission}
                             </span>
                           ))}
                         </div>

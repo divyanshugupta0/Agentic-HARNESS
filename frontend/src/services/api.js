@@ -1,3 +1,5 @@
+import { executeInstalledSkillTool } from './skillPluginRuntime.js';
+
 /**
  * Agentic Harness — IPC / Backend API Service Bridge
  * Connects securely to Electron contextBridge (window.api).
@@ -7,32 +9,26 @@
 class ApiService {
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean(window.api?.sendMessage);
-    // In-memory mock custom tools for browser preview mode
-    this._mockCustomTools = [
-      {
-        name: 'calculateInvoiceTax',
-        description: 'Calculates regional sales tax and invoice line totals.',
-        parameters: { subtotal: 'number', taxRate: 'number' },
-        status: 'ACTIVE',
-        createdAt: new Date().toISOString(),
-        verifiedAt: new Date().toISOString(),
-        code: 'module.exports = async function(args) { return { total: args.subtotal * (1 + (args.taxRate || 0.08)) }; };'
-      },
-      {
-        name: 'systemDiskHealthCheck',
-        description: 'Analyzes volume storage utilization and alerts on low disk space.',
-        parameters: { driveLetter: 'string' },
-        status: 'ACTIVE',
-        createdAt: new Date().toISOString(),
-        code: 'module.exports = async function(args) { return { drive: args.driveLetter || "C:", freeSpaceGB: 45.2, status: "HEALTHY" }; };'
-      }
-    ];
   }
 
   /**
    * Send an IPC message to Electron main process
    */
   async send(channel, data) {
+    if (channel === 'tool:execute' && data?.tool === 'marketplaceSkillTool') {
+      if (data.action !== 'call' || !Array.isArray(data.params) || data.params.length < 3) {
+        throw new Error('Invalid Marketplace tool call. Expected skill ID, tool ID, and arguments.');
+      }
+      const [skillId, toolId, args] = data.params;
+      const result = await executeInstalledSkillTool(
+        String(skillId),
+        String(toolId),
+        args,
+        (tool, action, params) => this.send('tool:execute', { tool, action, params, options: data.options })
+      );
+      return { success: true, result };
+    }
+
     if (this.isElectron) {
       try {
         return await window.api.sendMessage(channel, data);
@@ -92,32 +88,6 @@ class ApiService {
     }
     if (channel === 'agent:resume') {
       return { status: 'resumed' };
-    }
-
-    // Custom Tools Mock Channels
-    if (channel === 'customTool:list') {
-      return { success: true, tools: [...this._mockCustomTools] };
-    }
-    if (channel === 'customTool:execute') {
-      const tool = this._mockCustomTools.find(t => t.name === data?.name);
-      if (!tool) return { success: false, error: 'Custom tool not found' };
-      return { success: true, result: { message: `Executed ${tool.name} successfully`, echoArgs: data.params, timestamp: new Date().toISOString() } };
-    }
-    if (channel === 'customTool:create') {
-      const newTool = {
-        name: data.name,
-        description: data.description,
-        parameters: data.parameters || {},
-        status: 'ACTIVE',
-        createdAt: new Date().toISOString(),
-        code: data.code || 'module.exports = async function(args) { return { status: "ok" }; };'
-      };
-      this._mockCustomTools.push(newTool);
-      return { success: true, tool: newTool };
-    }
-    if (channel === 'customTool:delete') {
-      this._mockCustomTools = this._mockCustomTools.filter(t => t.name !== (data?.toolName || data));
-      return { success: true };
     }
 
     // PersonaPlex & Kyutai Pocket TTS Live Audio Mock Channels

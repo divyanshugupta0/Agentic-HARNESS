@@ -33,14 +33,49 @@ public configuration values. Start the Firebase profile backend using
 Set `VITE_FIREBASE_DATABASE_URL` in `frontend/.env` to the Realtime Database URL
 used by the version updater portal, then deploy
 `version updater frontend/database.rules.json` to that Firebase project. The
-app reads manifests from `skills/active`; users install a manifest locally, and
-the agent can load its instructions and registered app tool IDs. The portal
-publishes directly to Firebase after Firebase Authentication confirms the
-publisher is an updater admin.
+portal publishes a public skill manifest under `skills/active` and the ZIP code
+separately under `skills/bundles/<skillId>/<versionKey>`. Users install the
+manifest and bundle locally; installed tools become available through the
+assistant's Marketplace tool dispatcher.
 
 Security depends on deploying the Realtime Database rules to the same project:
 public reads are allowed for the catalog, but writes to `skills/active` are
-restricted to authenticated updater admins. The app additionally accepts only
-tool IDs shipped with the app and never downloads or executes tool code.
-Firebase storage by itself is not a security boundary; keep the rules
-restrictive and republish older category-only skills with explicit tool IDs.
+restricted to authenticated updater admins. Bundle JavaScript runs in a
+sandboxed browser worker with no Node.js access. It can call only the built-in
+capabilities declared by the publishing admin; there is no per-tool approval
+prompt during install. Treat publisher capability grants as trusted code
+execution authority, and keep the updater-admin list and database rules
+restrictive. Firebase storage by itself is not a sandbox or security boundary.
+
+### Tool ZIP format
+
+The ZIP must contain a root `tool-bundle.json` file and one root-level JavaScript
+entry file per tool. A tool entry exports an async function receiving its arguments
+and a limited capability bridge:
+
+```json
+{
+  "tools": [{
+    "id": "read-project-summary",
+    "name": "Read project summary",
+    "description": "Summarize the current project's README.",
+    "entry": "read-project-summary.js",
+    "parameters": {
+      "type": "object",
+      "properties": {}
+    }
+  }]
+}
+```
+
+```js
+module.exports = async function (args, api) {
+  const result = await api.callTool("fsTool", "readFile", "README.md");
+  return { summary: result.result };
+};
+```
+
+The admin selects the allowed built-in capability IDs in the portal. The bridge
+rejects calls outside that list. ZIP limits are 256 KB compressed, 1 MB
+unpacked, 64 files, 32 tools, and 128 KB per JavaScript entry. Legacy
+manifest-only skills do not download or execute code.

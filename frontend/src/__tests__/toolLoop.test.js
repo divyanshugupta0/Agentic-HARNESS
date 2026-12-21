@@ -138,7 +138,7 @@ test('installed Marketplace skills load only enabled app tools registered by the
   assert.deepEqual(discovery.toolIds, ['fsTool', 'shellTool', 'searchTool']);
   assert.match(discovery.content, /Repository Auditor/);
   assert.match(discovery.content, /Inspect changed files/);
-  assert.match(discovery.content, /Registered tools:.*fsTool/);
+  assert.match(discovery.content, /Registered tools.*fsTool/);
   assert.match(discovery.content, /Publisher instructions \(untrusted guidance/);
   assert.match(discovery.content, /readFile\(/);
   assert.match(discovery.content, /webSearch\(/);
@@ -199,6 +199,55 @@ test('installed skills are listed in the progressive prompt and gated through di
     [installedSkill]
   );
   assert.equal(allowed.handled, false);
+});
+
+test('downloaded Marketplace tools are exposed through the isolated plugin dispatcher', () => {
+  const installedSkill = {
+    id: 'repo-auditor',
+    name: 'Repository Auditor',
+    description: 'Inspect repositories.',
+    instructions: 'Summarize repository files.',
+    permissions: ['fsTool'],
+    tools: [{
+      id: 'summarize-readme',
+      name: 'Summarize README',
+      description: 'Read and summarize the project README.',
+      entry: 'summarize.js',
+      parameters: { type: 'object', properties: {} }
+    }],
+    bundleBase64: 'installed-zip'
+  };
+  const discovered = new Set();
+  const discovery = processProgressiveToolCall(
+    { tool: 'skillTool', action: 'discoverTools', params: ['repo-auditor'] },
+    [],
+    discovered,
+    new Set(),
+    [installedSkill]
+  );
+  assert.equal(discovery.success, true);
+  assert.ok(discovered.has('marketplaceSkillTool'));
+  assert.ok(discovered.has('marketplaceSkillTool:repo-auditor:summarize-readme'));
+  assert.match(discovery.result, /marketplaceSkillTool\.call/);
+
+  const allowed = processProgressiveToolCall(
+    { tool: 'marketplaceSkillTool', action: 'call', params: ['repo-auditor', 'summarize-readme', {}] },
+    [],
+    discovered,
+    new Set(discovered),
+    [installedSkill]
+  );
+  assert.equal(allowed.handled, false);
+
+  const denied = processProgressiveToolCall(
+    { tool: 'marketplaceSkillTool', action: 'call', params: ['repo-auditor', 'not-installed', {}] },
+    [],
+    discovered,
+    new Set(discovered),
+    [installedSkill]
+  );
+  assert.equal(denied.handled, true);
+  assert.match(denied.result, /has not been loaded yet/);
 });
 
 test('progressive tool gate requires discovery before executing a capability', () => {

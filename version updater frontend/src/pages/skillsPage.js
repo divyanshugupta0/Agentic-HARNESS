@@ -3,10 +3,11 @@ import { formatTimestamp } from '../utils/format.js';
 import { canonicalVersion, isValidSemver } from '../utils/semver.js';
 import { confirmAction } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
-import { SKILL_TOOL_CATEGORIES } from '../services/skillService.js';
+import { SKILL_CATEGORIES, SKILL_TOOL_CATEGORIES } from '../services/skillService.js';
+import { bytesToBase64, MAX_TOOL_BUNDLE_BYTES, parseToolBundle } from '../services/toolBundle.js';
 
 const CATEGORY_LABELS = Object.fromEntries(
-  SKILL_TOOL_CATEGORIES.map(({ id, label }) => [id, label])
+  SKILL_CATEGORIES.map(({ id, label }) => [id, label])
 );
 
 export function renderSkillsPageMarkup() {
@@ -25,13 +26,13 @@ export function renderSkillsPageMarkup() {
               Publish Agent Skill
             </h2>
           </div>
-          <span class="pill pill-channel">Firebase · Versioned Tool Bundle</span>
+          <span class="pill pill-channel">Firebase · JavaScript Tool Bundle</span>
         </div>
 
         <div class="quick-fill-banner skills-publish-note">
           <div class="quick-fill-info">
             <span class="skills-note-icon" aria-hidden="true">i</span>
-            <span>Bundles register tool IDs already shipped with the app. New implementations must be included in an app release; database entries contain no executable code.</span>
+            <span>Upload JavaScript tools with a tool-bundle.json manifest. Code runs in an isolated runtime and can access only the capabilities selected by the publisher.</span>
           </div>
         </div>
 
@@ -71,7 +72,7 @@ export function renderSkillsPageMarkup() {
               </label>
               <select id="skillCategory" required>
                 <option value="">Select a category</option>
-                ${SKILL_TOOL_CATEGORIES.map(({ id, label }) => `<option value="${id}">${label}</option>`).join('')}
+                ${SKILL_CATEGORIES.map(({ id, label }) => `<option value="${id}">${label}</option>`).join('')}
               </select>
               <span class="field-error" id="err-skillCategory"></span>
             </div>
@@ -86,9 +87,18 @@ export function renderSkillsPageMarkup() {
             <span class="field-error" id="err-skillDescription"></span>
           </div>
 
+          <div class="form-group">
+            <label class="form-label" for="skillBundle">Tool bundle ZIP
+              <span class="form-hint">Up to 256 KB compressed; include tool-bundle.json at the ZIP root</span>
+            </label>
+            <input id="skillBundle" type="file" accept=".zip,application/zip" required />
+            <span class="field-error" id="err-skillBundle"></span>
+            <span class="form-hint" id="skillBundleSummary"></span>
+          </div>
+
           <fieldset class="skills-category-fieldset">
-            <legend class="form-label">Tools in this bundle</legend>
-            <p class="form-hint">Installed tools are registered in the app and callable by the agent. Only app-shipped tools can be selected.</p>
+            <legend class="form-label">Capabilities available to this bundle</legend>
+            <p class="form-hint">These admin-defined capabilities are exposed to the bundle at runtime. Do not select capabilities the code does not need.</p>
             <div class="skills-tool-groups" id="skillTools">
               ${SKILL_TOOL_CATEGORIES.map(({ id, label, tools }) => `
                 <fieldset class="skills-tool-group">
@@ -119,7 +129,7 @@ export function renderSkillsPageMarkup() {
           <div class="form-group">
             <label class="form-label" for="skillPayloadPreview">
               Manifest Preview
-              <span class="form-hint">Saved under skills/active and skills/versions in Firebase</span>
+              <span class="form-hint">Manifest and versioned code are saved separately in Firebase</span>
             </label>
             <pre class="code-block" id="skillPayloadPreview"></pre>
           </div>
@@ -156,20 +166,21 @@ export function updateSkillPayloadPreview() {
     version: canonicalVersion($('#skillVersion')?.value) || '',
     category: $('#skillCategory')?.value || '',
     description: $('#skillDescription')?.value.trim() || '',
-    tools: Array.from($$('#skillTools input:checked')).map((input) => input.value),
-    toolCategories: [...new Set(Array.from($$('#skillTools input:checked')).map((input) => input.dataset.toolCategory))],
+    permissions: Array.from($$('#skillTools input:checked')).map((input) => input.value),
+    tools: selectedBundle?.tools || [],
     instructions: $('#skillInstructions')?.value.trim() || ''
   };
   preview.textContent = JSON.stringify(payload, null, 2);
 }
 
 function clearValidation() {
-  ['skillId', 'skillName', 'skillVersion', 'skillCategory', 'skillDescription', 'skillInstructions'].forEach((id) => {
+  ['skillId', 'skillName', 'skillVersion', 'skillCategory', 'skillDescription', 'skillInstructions', 'skillBundle'].forEach((id) => {
     $(`#${id}`)?.classList.remove('invalid');
     const error = $(`#err-${id}`);
     if (error) error.textContent = '';
   });
   $('#err-skillTools').textContent = '';
+  $('#err-skillBundle').textContent = '';
 }
 
 function setFieldError(id, message) {
@@ -178,15 +189,22 @@ function setFieldError(id, message) {
   if (error) error.textContent = message;
 }
 
-function collectSkillPayload() {
+let selectedBundle = null;
+
+async function collectSkillPayload() {
+  const file = $('#skillBundle')?.files?.[0];
+  if (!file) throw new Error('Select a tool bundle ZIP.');
+  if (file.size > MAX_TOOL_BUNDLE_BYTES) throw new Error('Tool ZIP must be 256 KB or smaller.');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const bundle = parseToolBundle(bytes);
   return {
     id: $('#skillId').value.trim().toLowerCase(),
     name: $('#skillName').value.trim(),
     version: canonicalVersion($('#skillVersion').value),
     category: $('#skillCategory').value,
     description: $('#skillDescription').value.trim(),
-    tools: Array.from($$('#skillTools input:checked')).map((input) => input.value),
-    toolCategories: [...new Set(Array.from($$('#skillTools input:checked')).map((input) => input.dataset.toolCategory))],
+    permissions: Array.from($$('#skillTools input:checked')).map((input) => input.value),
+    bundle: { tools: bundle.tools, base64: bytesToBase64(bytes) },
     instructions: $('#skillInstructions').value.trim()
   };
 }
@@ -248,9 +266,12 @@ export function updateSkillsView(skills = {}) {
       </div>
       <p class="skills-manifest-description">${escapeHtml(skill.description || '')}</p>
       <div class="skills-category-tags">
-        ${(Array.isArray(skill.tools) ? skill.tools : []).map((toolId) => `
-          <span class="pill pill-channel">${escapeHtml(toolId)}</span>
-        `).join('')}
+          ${(Array.isArray(skill.tools) ? skill.tools : []).map((tool) => `
+            <span class="pill pill-channel">${escapeHtml(tool.name || tool.id || tool)}</span>
+          `).join('')}
+          ${(Array.isArray(skill.permissions) ? skill.permissions : []).map((permission) => `
+            <span class="pill pill-channel">Capability: ${escapeHtml(permission)}</span>
+          `).join('')}
       </div>
       <details class="skills-instructions-details">
         <summary>View skill instructions</summary>
@@ -289,11 +310,39 @@ export function bindSkillsEvents({ onPublish }) {
     $('#err-skillTools').textContent = '';
     updateSkillPayloadPreview();
   });
+  $('#skillBundle')?.addEventListener('change', async (event) => {
+    selectedBundle = null;
+    const file = event.target.files?.[0];
+    const summary = $('#skillBundleSummary');
+    const error = $('#err-skillBundle');
+    if (!file) {
+      if (summary) summary.textContent = '';
+      updateSkillPayloadPreview();
+      return;
+    }
+    try {
+      if (file.size > MAX_TOOL_BUNDLE_BYTES) throw new Error('Tool ZIP must be 256 KB or smaller.');
+      const parsed = parseToolBundle(new Uint8Array(await file.arrayBuffer()));
+      selectedBundle = parsed;
+      if (summary) summary.textContent = `${parsed.tools.length} tools found: ${parsed.tools.map((tool) => tool.name).join(', ')}`;
+      if (error) error.textContent = '';
+    } catch (bundleError) {
+      if (error) error.textContent = bundleError.message;
+      if (summary) summary.textContent = '';
+    }
+    updateSkillPayloadPreview();
+  });
 
   $('#publishSkillForm')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     clearValidation();
-    const payload = collectSkillPayload();
+    let payload;
+    try {
+      payload = await collectSkillPayload();
+    } catch (error) {
+      setFieldError('skillBundle', error.message);
+      return;
+    }
     let hasErrors = false;
 
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(payload.id) || payload.id.length > 64) {
@@ -320,8 +369,8 @@ export function bindSkillsEvents({ onPublish }) {
       setFieldError('skillInstructions', 'Enter instructions of 20,000 characters or fewer.');
       hasErrors = true;
     }
-    if (payload.tools.length === 0) {
-      $('#err-skillTools').textContent = 'Select at least one app-shipped tool for this bundle.';
+    if (payload.permissions.length === 0) {
+      $('#err-skillTools').textContent = 'Select at least one admin-granted capability.';
       hasErrors = true;
     }
     if (hasErrors) {
@@ -331,7 +380,7 @@ export function bindSkillsEvents({ onPublish }) {
 
     const confirmed = await confirmAction({
       title: `Publish ${payload.name} v${payload.version}?`,
-      message: `This publishes the ${payload.id} manifest to the Firebase skills registry. A new version must be higher than its current active version.`,
+      message: `This publishes ${payload.tools.length} executable tool(s) and their code to Firebase. A new version must be higher than its current active version.`,
       confirmLabel: 'Publish Skill',
       isDanger: false
     });
@@ -341,10 +390,12 @@ export function bindSkillsEvents({ onPublish }) {
     const originalHtml = button.innerHTML;
     button.disabled = true;
     button.innerHTML = '<span class="status-dot"></span> Publishing…';
-    $('#publishSkillStatus').textContent = 'Writing versioned manifest…';
+    $('#publishSkillStatus').textContent = 'Writing versioned manifest and code bundle…';
     try {
       await onPublish(payload);
       event.target.reset();
+      selectedBundle = null;
+      $('#skillBundleSummary').textContent = '';
       updateSkillPayloadPreview();
       showToast(`Skill "${payload.name}" v${payload.version} published`, 'success');
     } catch (error) {

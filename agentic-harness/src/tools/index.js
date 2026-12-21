@@ -25,7 +25,6 @@ const {
   liveAudio,
   audioSuite
 } = require('./audio');
-const customToolManager = require('./customToolManager');
 const { logAction, getRecentActions } = require('./actionLog');
 
 const TOOL_REGISTRY = {
@@ -47,10 +46,6 @@ const TOOL_REGISTRY = {
   stagehand,
   browserMcp,
   chromeDevToolsMcp,
-
-  // Custom Tools Engine
-  customToolManager,
-  customTools: customToolManager,
 
   // Live Audio Mode remains callable; PersonaPlex is the internal default
   // speech engine and is intentionally not exposed as a model-selectable tool.
@@ -130,12 +125,6 @@ const TOOL_SCHEMAS = [
     name: 'Chrome DevTools MCP',
     description: 'Chrome inspection and debugging via CDP: network, console logs, performance, device emulation (ChromeDevTools/chrome-devtools-mcp).',
     actions: ['inspectNetwork', 'captureConsoleLogs', 'inspectPerformance', 'emulateDevice']
-  },
-  {
-    id: 'customToolManager',
-    name: 'Custom AI Tool Manager',
-    description: 'Create and execute AI-generated custom tools saved on device.',
-    actions: ['createCustomTool', 'executeCustomTool', 'listCustomTools', 'deleteCustomTool']
   },
   {
     id: 'liveAudio',
@@ -224,9 +213,6 @@ module.exports = {
   stagehand,
   browserMcp,
   chromeDevToolsMcp,
-
-  // Custom Tools Engine
-  customToolManager,
 
   // Audio APIs used internally by IPC. PersonaPlex is not a selectable tool.
   personaPlex,

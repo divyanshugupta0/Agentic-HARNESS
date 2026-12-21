@@ -1,22 +1,40 @@
 import { get, getDatabase as createFirebaseDatabase, ref } from 'firebase/database';
 import { firebaseApp, isFirebaseConfigured } from '../firebase/firebaseConfig.js';
-import { BUILTIN_TOOLS } from '../constants/tools.js';
 import { TOOL_SKILL_CATEGORIES } from '../utils/toolLoop.js';
+import { base64ToBytes, parseToolBundle } from './toolBundle.js';
 
 export const SKILL_CATEGORY_LABELS = Object.freeze({
   workspace: 'Workspace & coding',
   web: 'Web research & browser',
   desktop: 'Desktop & UI',
   system: 'System information',
-  agents: 'Custom tools & agents',
+  agents: 'Agent orchestration',
   interaction: 'Conversation & audio'
 });
 
 const SKILL_CATEGORY_IDS = new Set(Object.keys(SKILL_CATEGORY_LABELS));
-const BUILTIN_TOOL_IDS = new Set(BUILTIN_TOOLS.map(({ id }) => id));
+const CAPABILITY_IDS = new Set([
+  'fsTool', 'shellTool', 'httpTool', 'systemTool', 'gitTool', 'searchTool',
+  'robot', 'ghost', 'windowsOperator', 'stagehand', 'browserMcp',
+  'chromeDevToolsMcp', 'liveAudio'
+]);
+const LEGACY_TOOL_IDS = new Set([
+  ...CAPABILITY_IDS,
+  'projectTool', 'subAgent', 'questionTool', 'chatTool', 'customToolManager'
+]);
 const INSTALLED_SKILLS_KEY = 'agentic_harness_installed_skills';
 const DATABASE_URL = String(import.meta.env?.VITE_FIREBASE_DATABASE_URL || '').trim();
 const SEMVER_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) =>
+      `${JSON.stringify(key)}:${canonicalJson(value[key])}`
+    ).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
 
 function normalizeSkillManifest(skill) {
   if (!skill || typeof skill !== 'object' || Array.isArray(skill)) {
@@ -31,11 +49,50 @@ function normalizeSkillManifest(skill) {
   const instructions = String(skill.instructions || '').trim();
   const publishedAt = Number(skill.publishedAt);
   const publishedBy = String(skill.publishedBy || '').trim();
-  const tools = [...new Set(
-    (Array.isArray(skill.tools) ? skill.tools : [])
-      .map((item) => String(item || '').trim())
+  const legacyManifest = !Array.isArray(skill.permissions);
+  const permissions = [...new Set(
+    (Array.isArray(skill.permissions) ? skill.permissions : Array.isArray(skill.tools) ? skill.tools : [])
+      .map((item) => typeof item === 'string' ? item.trim() : '')
       .filter(Boolean)
   )];
+  const tools = (Array.isArray(skill.tools) ? skill.tools : [])
+    .filter((tool) => tool && typeof tool === 'object' && !Array.isArray(tool))
+    .map((tool) => ({
+      id: String(tool.id || '').trim(),
+      name: String(tool.name || '').trim(),
+      description: String(tool.description || '').trim(),
+      entry: String(tool.entry || '').trim(),
+      parameters: tool.parameters
+    }));
+  const toolIds = new Set();
+  for (const tool of tools) {
+    if (
+      !/^[a-z][a-z0-9_-]{0,47}$/.test(tool.id) ||
+      toolIds.has(tool.id) ||
+      !tool.name ||
+      tool.name.length > 80 ||
+      !tool.description ||
+      tool.description.length > 500 ||
+      !tool.entry ||
+      tool.entry.startsWith('/') ||
+      tool.entry.includes('/') ||
+      tool.entry.includes('\\') ||
+      tool.entry.split('/').some((part) => part === '..' || part === '.') ||
+      !tool.entry.endsWith('.js') ||
+      !tool.parameters ||
+      typeof tool.parameters !== 'object' ||
+      Array.isArray(tool.parameters) ||
+      tool.parameters.type !== 'object' ||
+      JSON.stringify(tool.parameters).length > 32 * 1024
+    ) {
+      throw new Error(`The skill "${id}" contains an invalid tool definition.`);
+    }
+    toolIds.add(tool.id);
+  }
+  const bundleVersionKey = String(skill.bundleVersionKey || '');
+  if (tools.length > 32 || (bundleVersionKey && (!/^[a-z0-9._-]{1,64}$/.test(bundleVersionKey) || tools.length === 0))) {
+    throw new Error(`The skill "${id}" has an invalid code-bundle reference.`);
+  }
   const toolCategories = [...new Set(
     (Array.isArray(skill.toolCategories) ? skill.toolCategories : [])
       .map((item) => String(item || '').trim())
@@ -58,15 +115,20 @@ function normalizeSkillManifest(skill) {
     throw new Error(`The skill "${id}" has an invalid publish timestamp.`);
   }
   if (
-    tools.length === 0 ||
-    tools.some((toolId) => !BUILTIN_TOOL_IDS.has(toolId))
+    permissions.some((permission) =>
+      !CAPABILITY_IDS.has(permission) && !(legacyManifest && LEGACY_TOOL_IDS.has(permission))
+    )
   ) {
-    throw new Error(`The skill "${id}" references tools not shipped with this app.`);
+    throw new Error(`The skill "${id}" declares an unsupported capability.`);
   }
   const expectedCategories = TOOL_SKILL_CATEGORIES
-    .filter(({ tools: categoryTools }) => categoryTools.some((toolId) => tools.includes(toolId)))
+    .filter(({ tools: categoryTools }) => categoryTools.some((toolId) => permissions.includes(toolId)))
     .map(({ id: categoryId }) => categoryId);
+  if (legacyManifest && permissions.includes('customToolManager') && !expectedCategories.includes('agents')) {
+    expectedCategories.push('agents');
+  }
   if (
+    permissions.length === 0 ||
     toolCategories.length === 0 ||
     toolCategories.some((toolCategory) => !SKILL_CATEGORY_IDS.has(toolCategory)) ||
     expectedCategories.length !== toolCategories.length ||
@@ -86,9 +148,12 @@ function normalizeSkillManifest(skill) {
     description,
     instructions,
     tools,
+    permissions,
     toolCategories,
+    bundleVersionKey,
     publishedAt,
-    publishedBy
+    publishedBy,
+    ...(typeof skill.bundleBase64 === 'string' ? { bundleBase64: skill.bundleBase64 } : {})
   };
 }
 
@@ -159,6 +224,31 @@ export const skillMarketplaceService = {
 
   async installSkill(skill) {
     const manifest = normalizeSkillManifest(skill);
+    if (!manifest.bundleVersionKey) {
+      throw new Error('This published skill has no executable bundle. Republish it from the portal with a tool ZIP.');
+    }
+    const bundleSnapshot = await get(ref(
+      getSkillDatabase(),
+      `skills/bundles/${manifest.id}/${manifest.bundleVersionKey}`
+    ));
+    const bundleBase64 = bundleSnapshot.val();
+    if (typeof bundleBase64 !== 'string' || !bundleBase64) {
+      throw new Error(`The code bundle for "${manifest.name}" is missing from Firebase.`);
+    }
+    const bundle = parseToolBundle(base64ToBytes(bundleBase64));
+    if (
+      bundle.tools.length !== manifest.tools.length ||
+      bundle.tools.some((tool, index) =>
+          tool.id !== manifest.tools[index]?.id ||
+          tool.entry !== manifest.tools[index]?.entry ||
+          tool.name !== manifest.tools[index]?.name ||
+          tool.description !== manifest.tools[index]?.description ||
+          canonicalJson(tool.parameters) !== canonicalJson(manifest.tools[index]?.parameters)
+      )
+    ) {
+      throw new Error(`The code bundle for "${manifest.name}" does not match its published manifest.`);
+    }
+    manifest.bundleBase64 = bundleBase64;
     const installed = readInstalledSkills();
     const next = installed.filter((item) => item.id !== manifest.id);
     next.push(manifest);

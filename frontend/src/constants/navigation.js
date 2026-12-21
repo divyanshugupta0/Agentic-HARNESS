@@ -4,7 +4,6 @@ export const TABS = {
   ORCHESTRATION: 'orchestration',
   FILES: 'files',
   WINDOWS: 'windows',
-  CUSTOM_TOOLS: 'custom_tools',
   MARKETPLACE: 'marketplace'
 };
 

@@ -28,7 +28,6 @@ const {
   ghost,
   windowsOperator,
   stagehand,
-  customToolManager,
   personaPlex,
   liveAudio,
   executeTool,
@@ -145,7 +144,7 @@ function registerHandlers() {
 
     const availableToolIds = [
       'fsTool', 'shellTool', 'httpTool', 'robot', 'systemTool', 'gitTool', 'searchTool',
-      'ghost', 'windowsOperator', 'stagehand', 'customToolManager',
+      'ghost', 'windowsOperator', 'stagehand',
       'personaPlex', 'liveAudio'
     ];
     const agent = new BaseAgent('research-agent', 'Autonomous Local Assistant', availableToolIds);
@@ -831,39 +830,6 @@ function registerHandlers() {
   ipcMain.handle('stagehand:observe', async (event, instruction) => {
     try {
       return await stagehand.observe(instruction);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  // Custom AI Tools IPC Handlers
-  ipcMain.handle('customTool:create', async (event, toolSpec) => {
-    try {
-      return await customToolManager.createCustomTool(toolSpec);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('customTool:execute', async (event, { name, params }) => {
-    try {
-      return await customToolManager.executeCustomTool(name, params);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('customTool:list', async () => {
-    try {
-      return { success: true, tools: customToolManager.listCustomTools() };
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('customTool:delete', async (event, toolName) => {
-    try {
-      return customToolManager.deleteCustomTool(toolName);
     } catch (err) {
       return { success: false, error: err.message };
     }

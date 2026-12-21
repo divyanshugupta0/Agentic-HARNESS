@@ -12,7 +12,6 @@ export const BUILTIN_TOOLS = [
   { id: 'stagehand', name: 'Stagehand Browser', description: 'Observe, act on, and extract page content' },
   { id: 'browserMcp', name: 'Browser MCP', description: 'Control a connected browser through MCP' },
   { id: 'chromeDevToolsMcp', name: 'Chrome DevTools MCP', description: 'Inspect Chrome network, console, and performance' },
-  { id: 'customToolManager', name: 'Custom AI Tools', description: 'Create, manage, and execute AI-generated tools saved on device', active: true },
   { id: 'subAgent', name: 'Sub-Agent Orchestrator', description: 'Deploy, inspect reports, message, and terminate specialist sub-agents in real time (spawn, spawnParallel, getReport, sendMessage, list, terminate)', active: true },
   { id: 'questionTool', name: 'Interactive Questioning', description: 'Ask the user structured questions (single_choice, multi_choice, confirm, text, password, number, askMultiple) like Claude Code & Codex', active: true },
   { id: 'chatTool', name: 'Chat Controls', description: 'Manage the active chat, including renaming it', active: true },
