@@ -1,5 +1,6 @@
 const express = require('express');
 const { requireUpdaterUser } = require('../middleware/updaterAuth');
+const { signSkillBundle } = require('../services/skillBundleSigner');
 
 function createUpdaterRouter(updaterService) {
     const router = express.Router();
@@ -30,6 +31,12 @@ function createUpdaterRouter(updaterService) {
     });
 
     router.use(requireUpdaterUser);
+
+    router.post('/skills/sign', (req, res, next) => {
+        try {
+            return res.json(signSkillBundle(req.body || {}, req.user.uid));
+        } catch (error) { return next(error); }
+    });
 
     router.get('/state', (_req, res) => res.json(updaterService.state()));
 

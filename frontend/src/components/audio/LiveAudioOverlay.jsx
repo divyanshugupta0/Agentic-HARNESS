@@ -1274,7 +1274,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     const enabledVoiceTools = Array.isArray(activeToolsRef.current) && activeToolsRef.current.length > 0
       ? activeToolsRef.current
       : DEFAULT_ACTIVE_TOOLS;
-    const installedSkills = skillMarketplaceService.getInstalledSkills();
+    const installedSkills = await skillMarketplaceService.getInstalledSkills();
     const baseToolPrompt = buildProgressiveToolSystemPrompt(
       enabledVoiceTools,
       activeProject,

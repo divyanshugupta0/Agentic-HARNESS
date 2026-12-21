@@ -445,7 +445,7 @@ class ChatService {
 
   async sendMessage(content, { modelId = null, tools = [], images = [], files = [], onUpdate, onAssistantText } = {}) {
     const enabledTools = Array.isArray(tools) && tools.length > 0 ? tools : DEFAULT_ACTIVE_TOOLS;
-    const installedSkills = skillMarketplaceService.getInstalledSkills();
+    const installedSkills = await skillMarketplaceService.getInstalledSkills();
     const discoveredTools = new Set();
     let lastStreamUpdateAt = 0;
     let streamUpdateTimer = null;

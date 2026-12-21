@@ -33,6 +33,15 @@ public configuration values. Start the Firebase profile backend using
 Set `VITE_FIREBASE_DATABASE_URL` in `frontend/.env` to the Realtime Database URL
 used by the version updater portal, then deploy
 `version updater frontend/database.rules.json` to that Firebase project. The
-app reads published manifests from `skills/active`; users install a manifest
-locally, and the agent can then load its instructions and allowed built-in tool
-categories. Skill manifests do not download or execute code.
+app reads signed manifests from `skills/active`; users install a manifest
+locally, and the agent can then load its instructions and registered app tool
+IDs. Tool implementations must be shipped in signed app releases; manifests
+cannot download or execute code.
+
+Set `VITE_SKILL_MARKETPLACE_PUBLIC_KEY` in the app build environment to the
+base64-encoded RSA SPKI public key. Keep the matching `SKILL_BUNDLE_PRIVATE_KEY`
+only in the backend secret environment. The portal calls the authenticated
+backend signing endpoint before publishing a manifest to Firebase; never put
+the private key in frontend code or database data.
+Republish existing unsigned skills with a higher version before users install
+them; the app rejects unsigned or modified manifests.

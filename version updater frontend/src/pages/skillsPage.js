@@ -25,13 +25,13 @@ export function renderSkillsPageMarkup() {
               Publish Agent Skill
             </h2>
           </div>
-          <span class="pill pill-channel">Firebase · Versioned Manifest</span>
+          <span class="pill pill-channel">Signed · Versioned Tool Bundle</span>
         </div>
 
         <div class="quick-fill-banner skills-publish-note">
           <div class="quick-fill-info">
             <span class="skills-note-icon" aria-hidden="true">i</span>
-            <span>Publish instructions and allowed tool categories only. Skill manifests do not execute code.</span>
+            <span>Bundles register tools already shipped with the app. New tool implementations require a signed app release; portal bundles never execute downloaded code.</span>
           </div>
         </div>
 
@@ -87,17 +87,24 @@ export function renderSkillsPageMarkup() {
           </div>
 
           <fieldset class="skills-category-fieldset">
-            <legend class="form-label">Allowed Tool Categories</legend>
-            <p class="form-hint">The skill can only request tools from categories selected here.</p>
-            <div class="skills-category-options" id="skillToolCategories">
-              ${SKILL_TOOL_CATEGORIES.map(({ id, label }) => `
-                <label class="skills-category-option">
-                  <input type="checkbox" name="toolCategory" value="${id}" />
-                  <span>${label}</span>
-                </label>
+            <legend class="form-label">Tools in this bundle</legend>
+            <p class="form-hint">Installed tools are registered in the app and callable by the agent. Only app-shipped tools can be selected.</p>
+            <div class="skills-tool-groups" id="skillTools">
+              ${SKILL_TOOL_CATEGORIES.map(({ id, label, tools }) => `
+                <fieldset class="skills-tool-group">
+                  <legend>${label}</legend>
+                  <div class="skills-category-options">
+                    ${tools.map((tool) => `
+                      <label class="skills-category-option">
+                        <input type="checkbox" name="skillTool" value="${tool.id}" data-tool-category="${id}" />
+                        <span>${tool.label}</span>
+                      </label>
+                    `).join('')}
+                  </div>
+                </fieldset>
               `).join('')}
             </div>
-            <span class="field-error" id="err-skillToolCategories"></span>
+            <span class="field-error" id="err-skillTools"></span>
           </fieldset>
 
           <div class="form-group">
@@ -149,7 +156,8 @@ export function updateSkillPayloadPreview() {
     version: canonicalVersion($('#skillVersion')?.value) || '',
     category: $('#skillCategory')?.value || '',
     description: $('#skillDescription')?.value.trim() || '',
-    toolCategories: Array.from($$('#skillToolCategories input:checked')).map((input) => input.value),
+    tools: Array.from($$('#skillTools input:checked')).map((input) => input.value),
+    toolCategories: [...new Set(Array.from($$('#skillTools input:checked')).map((input) => input.dataset.toolCategory))],
     instructions: $('#skillInstructions')?.value.trim() || ''
   };
   preview.textContent = JSON.stringify(payload, null, 2);
@@ -161,7 +169,7 @@ function clearValidation() {
     const error = $(`#err-${id}`);
     if (error) error.textContent = '';
   });
-  $('#err-skillToolCategories').textContent = '';
+  $('#err-skillTools').textContent = '';
 }
 
 function setFieldError(id, message) {
@@ -177,7 +185,8 @@ function collectSkillPayload() {
     version: canonicalVersion($('#skillVersion').value),
     category: $('#skillCategory').value,
     description: $('#skillDescription').value.trim(),
-    toolCategories: Array.from($$('#skillToolCategories input:checked')).map((input) => input.value),
+    tools: Array.from($$('#skillTools input:checked')).map((input) => input.value),
+    toolCategories: [...new Set(Array.from($$('#skillTools input:checked')).map((input) => input.dataset.toolCategory))],
     instructions: $('#skillInstructions').value.trim()
   };
 }
@@ -239,8 +248,8 @@ export function updateSkillsView(skills = {}) {
       </div>
       <p class="skills-manifest-description">${escapeHtml(skill.description || '')}</p>
       <div class="skills-category-tags">
-        ${(Array.isArray(skill.toolCategories) ? skill.toolCategories : []).map((category) => `
-          <span class="pill pill-channel">${escapeHtml(CATEGORY_LABELS[category] || category)}</span>
+        ${(Array.isArray(skill.tools) ? skill.tools : []).map((toolId) => `
+          <span class="pill pill-channel">${escapeHtml(toolId)}</span>
         `).join('')}
       </div>
       <details class="skills-instructions-details">
@@ -276,8 +285,8 @@ export function bindSkillsEvents({ onPublish }) {
     });
     field?.addEventListener('change', updateSkillPayloadPreview);
   });
-  $('#skillToolCategories')?.addEventListener('change', () => {
-    $('#err-skillToolCategories').textContent = '';
+  $('#skillTools')?.addEventListener('change', () => {
+    $('#err-skillTools').textContent = '';
     updateSkillPayloadPreview();
   });
 
@@ -311,8 +320,8 @@ export function bindSkillsEvents({ onPublish }) {
       setFieldError('skillInstructions', 'Enter instructions of 20,000 characters or fewer.');
       hasErrors = true;
     }
-    if (payload.toolCategories.length === 0) {
-      $('#err-skillToolCategories').textContent = 'Select at least one allowed tool category.';
+    if (payload.tools.length === 0) {
+      $('#err-skillTools').textContent = 'Select at least one app-shipped tool for this bundle.';
       hasErrors = true;
     }
     if (hasErrors) {

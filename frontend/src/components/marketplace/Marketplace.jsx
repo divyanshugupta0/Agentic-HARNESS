@@ -12,9 +12,12 @@ import {
 } from 'lucide-react';
 import { pluginService, PLUGIN_CATEGORIES } from '../../services/pluginService';
 import { SKILL_CATEGORY_LABELS, skillMarketplaceService } from '../../services/skillMarketplaceService';
+import { BUILTIN_TOOLS } from '../../constants/tools';
 import { PluginCard } from './PluginCard';
 import { PluginDetails } from './PluginDetails';
 import { Button } from '../common/Button';
+
+const TOOL_LABELS = Object.fromEntries(BUILTIN_TOOLS.map(({ id, name }) => [id, name]));
 
 export function Marketplace() {
   const [activeMarketplaceTab, setActiveMarketplaceTab] = useState('plugins');
@@ -41,11 +44,9 @@ export function Marketplace() {
   }, []);
 
   useEffect(() => {
-    try {
-      setInstalledSkills(skillMarketplaceService.getInstalledSkills());
-    } catch (error) {
-      setSkillActionError(error.message || 'Unable to load installed skills.');
-    }
+    skillMarketplaceService.getInstalledSkills({ strict: true })
+      .then(setInstalledSkills)
+      .catch((error) => setSkillActionError(error.message || 'Unable to load installed skills.'));
     refreshSkills();
   }, [refreshSkills]);
 
@@ -64,19 +65,19 @@ export function Marketplace() {
     setPlugins([...pluginService.getPlugins()]);
   };
 
-  const handleInstallSkill = (skill) => {
+  const handleInstallSkill = async (skill) => {
     try {
-      skillMarketplaceService.installSkill(skill);
-      setInstalledSkills(skillMarketplaceService.getInstalledSkills());
+      await skillMarketplaceService.installSkill(skill);
+      setInstalledSkills(await skillMarketplaceService.getInstalledSkills({ strict: true }));
       setSkillActionError('');
     } catch (error) {
       setSkillActionError(error.message || 'Unable to install this skill.');
     }
   };
 
-  const handleUninstallSkill = (skillId) => {
+  const handleUninstallSkill = async (skillId) => {
     try {
-      setInstalledSkills(skillMarketplaceService.uninstallSkill(skillId));
+      setInstalledSkills(await skillMarketplaceService.uninstallSkill(skillId));
       setSkillActionError('');
     } catch (error) {
       setSkillActionError(error.message || 'Unable to uninstall this skill.');
@@ -101,7 +102,7 @@ export function Marketplace() {
       skill.name,
       skill.description,
       skill.category,
-      ...skill.toolCategories.map((category) => SKILL_CATEGORY_LABELS[category] || category)
+      ...skill.tools.map((toolId) => TOOL_LABELS[toolId] || toolId)
     ].some((value) => value.toLowerCase().includes(query));
   });
 
@@ -223,8 +224,8 @@ export function Marketplace() {
             <div className="marketplace__skills-help">
               <ShieldCheck size={18} />
               <span>
-                Installed skills become available to the assistant in chat, with access limited to their
-                selected built-in tool categories. Skills do not download or execute code.
+                Installed skills register their signed tool list in the assistant. Implementations ship
+                with the app; Marketplace bundles cannot execute downloaded code.
               </span>
               <Button
                 variant="secondary"
@@ -279,9 +280,9 @@ export function Marketplace() {
                         <p className="plugin-card__desc">{skill.description}</p>
                         <span className="plugin-card__version">v{skill.version}</span>
                         <div className="marketplace__skill-tools">
-                          {skill.toolCategories.map((category) => (
-                            <span className="plugin-card__badge" key={category}>
-                              {SKILL_CATEGORY_LABELS[category] || category}
+                          {skill.tools.map((toolId) => (
+                            <span className="plugin-card__badge" key={toolId}>
+                              {TOOL_LABELS[toolId] || toolId}
                             </span>
                           ))}
                         </div>

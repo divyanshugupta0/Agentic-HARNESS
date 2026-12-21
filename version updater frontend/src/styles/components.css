@@ -1337,6 +1337,25 @@ pre.code-block {
   padding: 0 6px;
 }
 
+.skills-tool-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.skills-tool-group {
+  min-width: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 10px;
+}
+
+.skills-tool-group legend {
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .skills-category-options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));

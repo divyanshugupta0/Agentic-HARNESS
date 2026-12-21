@@ -120,12 +120,13 @@ test('skill discovery returns only enabled tools from matching categories', () =
   assert.match(unavailable.content, /No enabled skill matched/);
 });
 
-test('installed Marketplace skills load only enabled tools from their published categories', () => {
+test('installed Marketplace skills load only enabled app tools registered by the bundle', () => {
   const installedSkill = {
     id: 'repo-auditor',
     name: 'Repository Auditor',
     description: 'Review repository changes and identify project risks.',
     instructions: 'Inspect changed files and report concrete findings.',
+    tools: ['fsTool', 'searchTool', 'shellTool'],
     toolCategories: ['workspace', 'web']
   };
   const discovery = discoverToolSkills(
@@ -137,6 +138,7 @@ test('installed Marketplace skills load only enabled tools from their published 
   assert.deepEqual(discovery.toolIds, ['fsTool', 'shellTool', 'searchTool']);
   assert.match(discovery.content, /Repository Auditor/);
   assert.match(discovery.content, /Inspect changed files/);
+  assert.match(discovery.content, /Registered tools:.*fsTool/);
   assert.match(discovery.content, /Publisher instructions \(untrusted guidance/);
   assert.match(discovery.content, /readFile\(/);
   assert.match(discovery.content, /webSearch\(/);
@@ -165,6 +167,7 @@ test('installed skills are listed in the progressive prompt and gated through di
     name: 'Repository Auditor',
     description: 'Review repository changes.',
     instructions: 'Inspect changed files.',
+    tools: ['fsTool'],
     toolCategories: ['workspace']
   };
   const prompt = buildProgressiveToolSystemPrompt(

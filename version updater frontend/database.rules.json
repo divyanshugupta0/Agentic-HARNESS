@@ -23,7 +23,7 @@
         ".read": true,
         ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
         "$skillId": {
-          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'toolCategories', 'publishedAt', 'publishedBy']) && newData.child('id').val() === $skillId",
+          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'tools', 'toolCategories', 'publishedAt', 'publishedBy', 'signature']) && newData.child('id').val() === $skillId",
           "id": {
             ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]+(-[a-z0-9]+)*$/) && newData.val().length <= 64"
           },
@@ -42,6 +42,12 @@
           "instructions": {
             ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 20000"
           },
+          "tools": {
+            ".validate": "newData.hasChildren() && newData.numChildren() > 0",
+            "$index": {
+              ".validate": "newData.isString() && (newData.val() === 'fsTool' || newData.val() === 'shellTool' || newData.val() === 'gitTool' || newData.val() === 'projectTool' || newData.val() === 'searchTool' || newData.val() === 'httpTool' || newData.val() === 'stagehand' || newData.val() === 'browserMcp' || newData.val() === 'chromeDevToolsMcp' || newData.val() === 'windowsOperator' || newData.val() === 'robot' || newData.val() === 'ghost' || newData.val() === 'systemTool' || newData.val() === 'customToolManager' || newData.val() === 'subAgent' || newData.val() === 'questionTool' || newData.val() === 'chatTool' || newData.val() === 'liveAudio')"
+            }
+          },
           "toolCategories": {
             ".validate": "newData.hasChildren() && newData.numChildren() > 0",
             "$index": {
@@ -53,6 +59,9 @@
           },
           "publishedBy": {
             ".validate": "auth != null && newData.isString() && newData.val() === auth.uid"
+          },
+          "signature": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2048"
           },
           "$other": {
             ".validate": "false"

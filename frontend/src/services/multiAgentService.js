@@ -468,7 +468,7 @@ export async function executeLiveSubAgent({
 
   try {
     const enabledToolIds = getEnabledTools(activeTools).filter((t) => t !== 'subAgent');
-    const installedSkills = skillMarketplaceService.getInstalledSkills();
+    const installedSkills = await skillMarketplaceService.getInstalledSkills();
     const toolPrompt = buildProgressiveToolSystemPrompt(
       enabledToolIds,
       projectRoot,
@@ -604,7 +604,7 @@ export async function messageLiveSubAgent({
 
   try {
     const enabledToolIds = getEnabledTools(activeTools).filter((t) => t !== 'subAgent');
-    const installedSkills = skillMarketplaceService.getInstalledSkills();
+    const installedSkills = await skillMarketplaceService.getInstalledSkills();
     const toolPrompt = buildProgressiveToolSystemPrompt(
       enabledToolIds,
       projectRoot,
@@ -726,7 +726,7 @@ export async function runMultiAgentWorkflow({
   emitEdge('coordinator', 'planner', 'design plan', coordOut);
 
   // 2. Researcher & Planner in parallel
-  const installedSkills = skillMarketplaceService.getInstalledSkills();
+  const installedSkills = await skillMarketplaceService.getInstalledSkills();
   emitNode('researcher', { status: 'running', output: 'Analyzing context...' });
   emitNode('planner', { status: 'running', output: 'Drafting execution plan...' });
 
