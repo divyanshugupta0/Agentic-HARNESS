@@ -43,13 +43,13 @@
             ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 20000"
           },
           "tools": {
-            ".validate": "newData.hasChildren() && newData.numChildren() > 0",
+            ".validate": "newData.hasChildren()",
             "$index": {
               ".validate": "newData.isString() && (newData.val() === 'fsTool' || newData.val() === 'shellTool' || newData.val() === 'gitTool' || newData.val() === 'projectTool' || newData.val() === 'searchTool' || newData.val() === 'httpTool' || newData.val() === 'stagehand' || newData.val() === 'browserMcp' || newData.val() === 'chromeDevToolsMcp' || newData.val() === 'windowsOperator' || newData.val() === 'robot' || newData.val() === 'ghost' || newData.val() === 'systemTool' || newData.val() === 'customToolManager' || newData.val() === 'subAgent' || newData.val() === 'questionTool' || newData.val() === 'chatTool' || newData.val() === 'liveAudio')"
             }
           },
           "toolCategories": {
-            ".validate": "newData.hasChildren() && newData.numChildren() > 0",
+            ".validate": "newData.hasChildren()",
             "$index": {
               ".validate": "newData.isString() && (newData.val() === 'workspace' || newData.val() === 'web' || newData.val() === 'desktop' || newData.val() === 'system' || newData.val() === 'agents' || newData.val() === 'interaction')"
             }
