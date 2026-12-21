@@ -53,12 +53,18 @@ export function AudioSettingsModal({ isOpen, onClose }) {
           options: { voice: config.voicePersona, rate: config.speechRate }
         }).catch(() => null);
         if (res?.audioBase64) {
-          const audio = new Audio(`data:audio/mp3;base64,${res.audioBase64}`);
+          const audio = new Audio(`data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`);
           audio.playbackRate = Number(config.speechRate) || 1;
           await audio.play().catch(() => {});
           setTestingVoice(false);
           return;
         }
+      }
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(sample);
+        utter.rate = Number(config.speechRate) || 1;
+        window.speechSynthesis.speak(utter);
       }
     } catch (_) {}
     setTestingVoice(false);
@@ -165,13 +171,24 @@ export function AudioSettingsModal({ isOpen, onClose }) {
         {/* STT Engine, Speech Language & VAD Sensitivity */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
           <div>
-            <label style={labelStyle}>Speech-to-Text Engine</label>
-            <div style={controlStyle}>Cloud Only (Gemini / OpenAI / Groq)</div>
+            <label style={labelStyle}>Local Whisper Model (On-Device)</label>
+            <select
+              value={config.whisperModel || 'base'}
+              onChange={(e) => update({ whisperModel: e.target.value })}
+              style={controlStyle}
+            >
+              <option value="base">Base (Fast & Cached)</option>
+              <option value="small">Small (Higher Accuracy, ~244MB download)</option>
+              <option value="medium">Medium (Highest Accuracy, ~769MB download)</option>
+            </select>
+            <small style={{ color: 'var(--text-muted)', display: 'block', marginTop: '5px' }}>
+              100% local on-device transcription. First use of a model downloads it once.
+            </small>
           </div>
           <div>
             <label style={labelStyle}>Spoken Language</label>
             <select
-              value={config.sttLanguage || 'auto'}
+              value={config.sttLanguage || 'en'}
               onChange={(e) => update({ sttLanguage: e.target.value })}
               style={controlStyle}
             >

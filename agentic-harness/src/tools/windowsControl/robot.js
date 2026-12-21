@@ -176,6 +176,15 @@ public class Win32Robot {
     public static extern bool SetCursorPos(int X, int Y);
 
     [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out RECT_PT lpPoint);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT_BOX lpRect);
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
@@ -186,6 +195,12 @@ public class Win32Robot {
 
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT_PT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT_BOX { public int Left; public int Top; public int Right; public int Bottom; }
 }
 "@;
 `;
@@ -302,8 +317,30 @@ async function mouseClick(button = 'left', double = false) {
   }
 
   const clicks = double ? 2 : 1;
+  const guardPs = button === 'left' ? `
+    $fg = [Win32Robot]::GetForegroundWindow();
+    if ($fg -ne [IntPtr]::Zero) {
+      [uint32]$fgPid = 0;
+      [Win32Robot]::GetWindowThreadProcessId($fg, [ref]$fgPid) | Out-Null;
+      $sb = New-Object System.Text.StringBuilder 256;
+      [Win32Robot]::GetWindowText($fg, $sb, 256) | Out-Null;
+      $fgTitle = $sb.ToString().ToLowerInvariant();
+      $isOwn = ($fgPid -eq ${process.pid}) -or $fgTitle.Contains('openanchor') -or $fgTitle.Contains('agentic harness') -or $fgTitle.Contains('agentic-harness');
+      if ($isOwn) {
+        $wr = New-Object Win32Robot+RECT_BOX;
+        $pt = New-Object Win32Robot+RECT_PT;
+        if ([Win32Robot]::GetWindowRect($fg, [ref]$wr) -and [Win32Robot]::GetCursorPos([ref]$pt)) {
+          if ($pt.Y -ge $wr.Top -and $pt.Y -le ($wr.Top + 48) -and $pt.X -ge ($wr.Right - 56) -and $pt.X -le $wr.Right) {
+            Write-Output "BLOCKED_SELF_CLOSE";
+            return;
+          }
+        }
+      }
+    }
+  ` : '';
   const script = `
     ${USER32_TYPE_DEFINITION}
+    ${guardPs}
     for ($i = 0; $i -lt ${clicks}; $i++) {
       [Win32Robot]::mouse_event(${downFlag}, 0, 0, 0, 0);
       Start-Sleep -Milliseconds 25;
@@ -311,7 +348,10 @@ async function mouseClick(button = 'left', double = false) {
       Start-Sleep -Milliseconds 40;
     }
   `;
-  await runPowerShell(script);
+  const out = await runPowerShell(script);
+  if (String(out || '').includes('BLOCKED_SELF_CLOSE')) {
+    throw new Error('Blocked: Click targets OpenAnchor\'s own window close button.');
+  }
   return { success: true, button, double };
 }
 

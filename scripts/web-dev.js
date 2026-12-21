@@ -68,7 +68,31 @@ function isFrontendHealthy(port, host) {
   });
 }
 
-function isBackendHealthy(port) {
+function checkDesktopAuthEndpoint(port) {
+  return new Promise((resolve) => {
+    const request = http.request({
+      hostname: 'localhost',
+      port,
+      path: '/auth/desktop/start',
+      method: 'POST',
+      timeout: 1500,
+      headers: { 'Content-Type': 'application/json' }
+    }, (response) => {
+      // An unsupported provider is intentional: a 400 proves that this is the
+      // OpenAnchor route without creating a login ticket or starting OAuth.
+      response.resume();
+      response.once('end', () => resolve(response.statusCode === 400));
+    });
+    request.once('timeout', () => {
+      request.destroy();
+      resolve(false);
+    });
+    request.once('error', () => resolve(false));
+    request.end(JSON.stringify({ provider: '__openanchor_startup_probe__' }));
+  });
+}
+
+async function isBackendHealthy(port) {
   return new Promise((resolve) => {
     const request = http.get({ hostname: 'localhost', port, path: '/health', timeout: 1500 }, (response) => {
       let body = '';
@@ -87,7 +111,7 @@ function isBackendHealthy(port) {
       resolve(false);
     });
     request.once('error', () => resolve(false));
-  });
+  }).then(async (healthy) => healthy && checkDesktopAuthEndpoint(port));
 }
 
 function stopServices(code) {
@@ -141,6 +165,13 @@ async function main() {
     : await findFrontendPort(preferredPort, configuredOrigin.hostname);
   const frontendUrl = `http://${configuredOrigin.hostname}:${frontendPort}`;
   const backendRunning = await isBackendHealthy(backendPort);
+
+  if (!backendRunning && !(await isPortAvailable(backendPort, '0.0.0.0'))) {
+    throw new Error(
+      `Port ${backendPort} is already in use by a service that does not provide OpenAnchor desktop sign-in. ` +
+      `Stop that service or set PORT in backend/.env to an available port, then restart the app.`
+    );
+  }
 
   if (backendRunning && frontendUrl !== configuredOrigin.origin) {
     throw new Error(

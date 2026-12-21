@@ -5,48 +5,75 @@
   <title>OpenAnchor — Live PiP</title>
   <style>
     :root {
-      --bg: #090d16;
-      --surface: rgba(255, 255, 255, 0.04);
-      --surface-hover: rgba(255, 255, 255, 0.09);
+      --bg: #070b14;
+      --bg-elevated: rgba(15, 23, 42, 0.72);
+      --surface: rgba(255, 255, 255, 0.045);
+      --surface-hover: rgba(255, 255, 255, 0.1);
       --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(255, 255, 255, 0.14);
       --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.14);
-      --text: #f1f5f9;
+      --accent-2: #818cf8;
+      --accent-soft: rgba(56, 189, 248, 0.15);
+      --text: #f8fafc;
+      --text-secondary: #cbd5e1;
       --text-muted: #94a3b8;
       --danger: #ef4444;
       --success: #10b981;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background:
-        radial-gradient(120% 80% at 0% 0%, rgba(56, 189, 248, 0.12), transparent 55%),
-        radial-gradient(100% 70% at 100% 100%, rgba(99, 102, 241, 0.10), transparent 55%),
-        var(--bg);
+        radial-gradient(95% 65% at 0% 0%, var(--accent-soft), transparent 58%),
+        radial-gradient(85% 65% at 100% 100%, rgba(99, 102, 241, 0.14), transparent 58%),
+        linear-gradient(180deg, #0b1120 0%, #060911 100%);
       color: var(--text);
       height: 100vh;
       display: flex;
       flex-direction: column;
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 14px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
       overflow: hidden;
       user-select: none;
       position: relative;
+      transition: border-color 0.25s ease;
     }
-    body.phase-thinking { --accent: #a78bfa; --accent-soft: rgba(167, 139, 250, 0.16); border-color: rgba(167, 139, 250, 0.36); }
-    body.phase-tool { --accent: #22d3ee; --accent-soft: rgba(34, 211, 238, 0.15); border-color: rgba(34, 211, 238, 0.36); }
-    body.phase-waiting { --accent: #f59e0b; --accent-soft: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.42); }
-    body.phase-idle { --accent: #10b981; --accent-soft: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.3); }
+    body.phase-thinking {
+      --accent: #a78bfa;
+      --accent-2: #c084fc;
+      --accent-soft: rgba(167, 139, 250, 0.18);
+      border-color: rgba(167, 139, 250, 0.38);
+    }
+    body.phase-tool {
+      --accent: #22d3ee;
+      --accent-2: #38bdf8;
+      --accent-soft: rgba(34, 211, 238, 0.17);
+      border-color: rgba(34, 211, 238, 0.38);
+    }
+    body.phase-waiting {
+      --accent: #f59e0b;
+      --accent-2: #fbbf24;
+      --accent-soft: rgba(245, 158, 11, 0.18);
+      border-color: rgba(245, 158, 11, 0.44);
+    }
+    body.phase-idle {
+      --accent: #10b981;
+      --accent-2: #34d399;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.28);
+    }
 
     .shimmer-bar {
       position: absolute;
       top: 0; left: 0; right: 0;
       height: 2px;
-      background: linear-gradient(90deg, transparent, var(--accent), #818cf8, transparent);
+      background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent);
       background-size: 200% 100%;
-      animation: shimmer 1.6s linear infinite;
+      animation: shimmer 1.4s linear infinite;
       opacity: 0;
-      transition: opacity 0.2s;
+      transition: opacity 0.25s ease;
+      z-index: 5;
     }
     body.is-running .shimmer-bar { opacity: 1; }
     @keyframes shimmer {
@@ -54,6 +81,7 @@
       100% { background-position: -200% 0; }
     }
 
+    /* Header */
     .pip-header {
       -webkit-app-region: drag;
       display: flex;
@@ -61,21 +89,34 @@
       justify-content: space-between;
       gap: 8px;
       padding: 8px 10px;
-      background: rgba(255, 255, 255, 0.035);
-      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
       flex-shrink: 0;
     }
     .pip-title {
       display: flex;
       align-items: center;
-      gap: 7px;
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--text);
+      gap: 8px;
       min-width: 0;
       overflow: hidden;
     }
+    .pip-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--accent-soft);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      flex-shrink: 0;
+    }
     .pip-model {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -84,31 +125,30 @@
       display: inline-flex;
       align-items: flex-end;
       gap: 2px;
-      height: 12px;
-      flex-shrink: 0;
+      height: 11px;
     }
     .eq span {
       width: 2px;
       border-radius: 99px;
       background: var(--accent);
-      animation: eqPulse 0.85s ease-in-out infinite;
+      animation: eqPulse 0.8s ease-in-out infinite;
     }
     .eq span:nth-child(1) { height: 5px; animation-delay: 0s; }
-    .eq span:nth-child(2) { height: 11px; animation-delay: 0.16s; }
-    .eq span:nth-child(3) { height: 7px; animation-delay: 0.32s; }
-    .eq span:nth-child(4) { height: 10px; animation-delay: 0.48s; }
+    .eq span:nth-child(2) { height: 11px; animation-delay: 0.14s; }
+    .eq span:nth-child(3) { height: 7px; animation-delay: 0.28s; }
+    .eq span:nth-child(4) { height: 9px; animation-delay: 0.42s; }
     body:not(.is-running) .eq { display: none; }
     .idle-dot {
       width: 7px;
       height: 7px;
       border-radius: 50%;
       background: var(--success);
-      flex-shrink: 0;
+      box-shadow: 0 0 8px var(--success);
       display: none;
     }
     body:not(.is-running) .idle-dot { display: inline-block; }
     @keyframes eqPulse {
-      0%, 100% { transform: scaleY(0.45); opacity: 0.6; }
+      0%, 100% { transform: scaleY(0.42); opacity: 0.55; }
       50% { transform: scaleY(1); opacity: 1; }
     }
 
@@ -120,92 +160,148 @@
       flex-shrink: 0;
     }
     .pip-timer {
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 600;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-variant-numeric: tabular-nums;
       color: var(--accent);
       background: var(--accent-soft);
-      padding: 2px 6px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      padding: 3px 7px;
       border-radius: 999px;
       margin-right: 2px;
     }
     .pip-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 24px;
       background: var(--surface);
       border: 1px solid var(--border);
-      color: #cbd5e1;
-      border-radius: 6px;
-      padding: 3px 7px;
+      color: var(--text-secondary);
+      border-radius: 7px;
+      padding: 0 8px;
       font-size: 10.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
+      transition: all 0.15s ease;
     }
-    .pip-btn:hover { background: var(--surface-hover); color: #fff; border-color: rgba(255,255,255,0.22); }
-    .pip-btn--icon { padding: 3px 6px; font-size: 11px; }
+    .pip-btn:hover {
+      background: var(--surface-hover);
+      color: #fff;
+      border-color: var(--border-strong);
+      transform: translateY(-0.5px);
+    }
+    .pip-btn:active { transform: translateY(0); }
+    .pip-btn--icon { width: 24px; padding: 0; }
+    .pip-btn--active {
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.35);
+      background: var(--accent-soft);
+    }
     .pip-btn--danger {
       background: rgba(239, 68, 68, 0.16);
       border-color: rgba(239, 68, 68, 0.38);
       color: #fca5a5;
+      font-weight: 600;
     }
-    .pip-btn--danger:hover { background: rgba(239, 68, 68, 0.32); color: #fff; border-color: #ef4444; }
+    .pip-btn--danger:hover {
+      background: rgba(239, 68, 68, 0.34);
+      color: #fff;
+      border-color: #ef4444;
+    }
 
+    /* Meta strip */
     .pip-meta-strip {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       padding: 6px 10px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
       background: rgba(255, 255, 255, 0.015);
+      flex-shrink: 0;
+    }
+    .pip-status-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+    .pip-phase-pill {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 2px 6px;
+      border-radius: 5px;
       flex-shrink: 0;
     }
     .pip-status {
       font-size: 11px;
-      font-weight: 600;
-      color: var(--accent);
+      font-weight: 500;
+      color: var(--text-secondary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       min-width: 0;
     }
     .pip-telemetry {
-      font-size: 10.5px;
+      font-size: 10px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-variant-numeric: tabular-nums;
       color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      padding: 2px 6px;
+      border-radius: 5px;
       white-space: nowrap;
       flex-shrink: 0;
     }
 
+    /* Body */
     .pip-body {
       flex: 1;
       padding: 8px 10px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 8px;
       font-size: 12px;
-      line-height: 1.48;
+      line-height: 1.5;
       color: #e2e8f0;
       user-select: text;
     }
     .pip-body::-webkit-scrollbar { width: 5px; }
     .pip-body::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 99px; }
 
+    .pip-question-banner {
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.07));
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 11.5px;
+      line-height: 1.4;
+    }
     .pip-steps {
       display: flex;
       flex-direction: column;
-      gap: 3px;
-      padding: 5px 7px;
-      border-radius: 7px;
+      gap: 4px;
+      padding: 7px 9px;
+      border-radius: 9px;
       background: rgba(255, 255, 255, 0.025);
-      border: 1px solid rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-left: 2px solid var(--accent);
     }
     .pip-step {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
       font-size: 10.5px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       color: var(--text-muted);
@@ -213,63 +309,80 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .pip-step:last-child { color: var(--text-secondary); }
     .pip-step-dot {
       width: 5px;
       height: 5px;
       border-radius: 50%;
       background: var(--accent);
+      box-shadow: 0 0 6px var(--accent);
       flex-shrink: 0;
     }
-    .pip-question-banner {
-      padding: 6px 8px;
-      border-radius: 7px;
-      background: rgba(245, 158, 11, 0.12);
-      border: 1px solid rgba(245, 158, 11, 0.32);
-      color: #fde68a;
-      font-size: 11.5px;
-      line-height: 1.35;
+    .pip-preview-card {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.06);
     }
     .pip-preview {
       white-space: pre-wrap;
       word-break: break-word;
       color: #e2e8f0;
+      font-size: 11.8px;
     }
 
+    /* Footer */
     .pip-footer {
       -webkit-app-region: no-drag;
+      padding: 7px 10px 9px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      background: rgba(255, 255, 255, 0.02);
+      flex-shrink: 0;
+    }
+    .pip-input-wrap {
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 8px;
-      border-top: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.03);
-      flex-shrink: 0;
+      padding: 3px 3px 3px 10px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .pip-input-wrap:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
     }
     .pip-input {
       flex: 1;
       min-width: 0;
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 5px 8px;
+      background: transparent;
+      border: none;
       color: var(--text);
       font-size: 11.5px;
       outline: none;
     }
-    .pip-input:focus { border-color: var(--accent); }
     .pip-input::placeholder { color: #64748b; }
     .pip-send-btn {
-      background: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 24px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
       color: #06121e;
       border: none;
-      border-radius: 6px;
-      padding: 5px 10px;
+      border-radius: 999px;
+      padding: 0 11px;
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
       flex-shrink: 0;
+      transition: filter 0.15s ease, transform 0.15s ease;
     }
-    .pip-send-btn:hover { filter: brightness(1.1); }
+    .pip-send-btn:hover { filter: brightness(1.1); transform: scale(1.02); }
+    .pip-send-btn:active { transform: scale(0.98); }
 
     body.is-compact .pip-body,
     body.is-compact .pip-footer { display: none; }
@@ -280,14 +393,20 @@
 
   <div class="pip-header">
     <div class="pip-title">
-      <span class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-      <span class="idle-dot" aria-hidden="true"></span>
+      <span class="pip-badge">
+        <span class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <span class="idle-dot" aria-hidden="true"></span>
+      </span>
       <span id="model-name" class="pip-model">OpenAnchor</span>
     </div>
     <div class="pip-actions">
       <span id="timer-pill" class="pip-timer">00:00.0s</span>
-      <button id="copy-btn" class="pip-btn pip-btn--icon" title="Copy output">Copy</button>
-      <button id="opacity-btn" class="pip-btn pip-btn--icon" title="Toggle transparency">◐</button>
+      <button id="copy-btn" class="pip-btn pip-btn--icon" title="Copy output">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      </button>
+      <button id="opacity-btn" class="pip-btn pip-btn--icon" title="Toggle transparency">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" opacity="0.35"/></svg>
+      </button>
       <button id="compact-btn" class="pip-btn pip-btn--icon" title="Compact / Expand">▾</button>
       <button id="stop-btn" class="pip-btn pip-btn--danger" title="Stop agent">Stop</button>
       <button id="open-btn" class="pip-btn" title="Return to main window">Open</button>
@@ -296,23 +415,34 @@
   </div>
 
   <div class="pip-meta-strip">
-    <div id="status-line" class="pip-status">Ready</div>
+    <div class="pip-status-wrap">
+      <span id="phase-pill" class="pip-phase-pill">Ready</span>
+      <div id="status-line" class="pip-status">Standing by</div>
+    </div>
     <div id="telemetry-line" class="pip-telemetry">0 tok · 0.0/s</div>
   </div>
 
   <div id="pip-body" class="pip-body">
     <div id="question-banner" class="pip-question-banner" style="display: none;"></div>
     <div id="steps-box" class="pip-steps" style="display: none;"></div>
-    <div id="preview-text" class="pip-preview">Waiting for model output...</div>
+    <div class="pip-preview-card">
+      <div id="preview-text" class="pip-preview">Waiting for model output...</div>
+    </div>
   </div>
 
   <div class="pip-footer">
-    <input id="quick-input" class="pip-input" type="text" placeholder="Reply or send follow-up from here..." />
-    <button id="send-btn" class="pip-send-btn">Send</button>
+    <div class="pip-input-wrap">
+      <input id="quick-input" class="pip-input" type="text" placeholder="Reply or send follow-up from here..." />
+      <button id="send-btn" class="pip-send-btn">
+        <span>Send</span>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      </button>
+    </div>
   </div>
 
   <script>
     const modelEl = document.getElementById('model-name');
+    const phaseEl = document.getElementById('phase-pill');
     const statusEl = document.getElementById('status-line');
     const telemetryEl = document.getElementById('telemetry-line');
     const timerEl = document.getElementById('timer-pill');
@@ -327,12 +457,23 @@
     const quickInput = document.getElementById('quick-input');
     const sendBtn = document.getElementById('send-btn');
 
+    const COPY_ICON = copyBtn.innerHTML;
+    const CHECK_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+
     let runStartAt = null;
     let timerHandle = null;
     let lastTokens = 0;
     let lastPreview = '';
     let isTransparent = false;
     let isCompact = false;
+
+    const PHASE_LABELS = {
+      thinking: 'Thinking',
+      tool: 'Tool',
+      waiting: 'Action',
+      streaming: 'Live',
+      idle: 'Ready'
+    };
 
     function formatElapsed(ms) {
       const tenths = Math.floor(Math.max(0, ms) / 100);
@@ -371,10 +512,10 @@
         const running = Boolean(state.running);
         const phase = state.phase || (running ? 'streaming' : 'idle');
 
-        document.body.classList.toggle('is-running', running);
-        document.body.className = `${document.body.classList.contains('is-running') ? 'is-running ' : ''}${isCompact ? 'is-compact ' : ''}phase-${phase}`;
+        document.body.className = `${running ? 'is-running ' : ''}${isCompact ? 'is-compact ' : ''}phase-${phase}`;
 
         modelEl.textContent = state.model || 'OpenAnchor';
+        phaseEl.textContent = PHASE_LABELS[phase] || (running ? 'Live' : 'Ready');
         statusEl.textContent = state.statusText || (running ? 'Running...' : 'Completed');
 
         lastTokens = Number(state.tokens || 0);
@@ -412,7 +553,7 @@
         previewEl.textContent = lastPreview;
         bodyEl.scrollTop = bodyEl.scrollHeight;
 
-        stopBtn.style.display = running ? 'inline-block' : 'none';
+        stopBtn.style.display = running ? 'inline-flex' : 'none';
       });
     }
 
@@ -432,8 +573,12 @@
       if (!lastPreview) return;
       try {
         await navigator.clipboard.writeText(lastPreview);
-        copyBtn.textContent = 'Copied';
-        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
+        copyBtn.innerHTML = CHECK_ICON;
+        copyBtn.classList.add('pip-btn--active');
+        setTimeout(() => {
+          copyBtn.innerHTML = COPY_ICON;
+          copyBtn.classList.remove('pip-btn--active');
+        }, 1400);
       } catch {}
     });
 
@@ -446,6 +591,7 @@
 
     opacityBtn.addEventListener('click', () => {
       isTransparent = !isTransparent;
+      opacityBtn.classList.toggle('pip-btn--active', isTransparent);
       window.api?.sendMessage('pip:action', { action: 'set-opacity', opacity: isTransparent ? 0.78 : 1 });
     });
 

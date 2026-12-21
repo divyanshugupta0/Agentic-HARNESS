@@ -16,13 +16,9 @@ const {
   windowsControl
 } = require('./windowsControl');
 const {
-  playwright,
-  browserUse,
   stagehand,
   browserMcp,
-  chromeDevToolsMcp,
-  playwrightMcp,
-  browserSuite
+  chromeDevToolsMcp
 } = require('./browser');
 const {
   personaPlex,
@@ -48,13 +44,9 @@ const TOOL_REGISTRY = {
   windowsControl,
 
   // Browser Tools Suite
-  playwright,
-  browserUse,
   stagehand,
   browserMcp,
   chromeDevToolsMcp,
-  playwrightMcp,
-  browserSuite,
 
   // Custom Tools Engine
   customToolManager,
@@ -70,14 +62,14 @@ const TOOL_SCHEMAS = [
   {
     id: 'fsTool',
     name: 'File System Engine',
-    description: 'Read, write, append, search, copy, and manage local filesystem paths.',
-    actions: ['readFile', 'writeFile', 'appendFile', 'deleteFile', 'listDirectory', 'createDirectory', 'fileExists', 'searchFiles']
+    description: 'Read (full or line-range), surgically edit, grep-search, write, append, copy, and manage local filesystem paths.',
+    actions: ['readFile', 'editFile', 'multiEditFile', 'writeFile', 'appendFile', 'deleteFile', 'listDirectory', 'createDirectory', 'fileExists', 'searchFiles', 'grepSearch']
   },
   {
     id: 'shellTool',
     name: 'Shell & Process Terminal',
-    description: 'Execute terminal commands and inspect or manage processes.',
-    actions: ['runCommand', 'listProcesses', 'killProcess']
+    description: 'Execute terminal commands, manage background tasks, and inspect or manage processes.',
+    actions: ['runCommand', 'startBackgroundCommand', 'getCommandStatus', 'sendCommandInput', 'killBackgroundCommand', 'listBackgroundCommands', 'listProcesses', 'killProcess']
   },
   {
     id: 'httpTool',
@@ -118,20 +110,8 @@ const TOOL_SCHEMAS = [
   {
     id: 'windowsOperator',
     name: 'Full Windows Human Operator',
-    description: 'Complete human-like desktop access: smooth mouse, double-click, right-click, drag & drop, typing, system hotkeys (Win+R, Alt+Tab, Ctrl+C/V/S, Alt+F4), app launching/closing, text-only UIA+OCR screen perception with exact (x,y) click pixels (seeScreen), and voice.',
+    description: 'Control the Windows desktop and run ordered human-like action workflows with optional waits between steps. Includes screen inspection, mouse, keyboard, app launching, and window management.',
     actions: ['moveMouseSmooth', 'click', 'doubleClick', 'rightClick', 'dragAndDrop', 'scroll', 'scrollAt', 'clickAndType', 'type', 'pressHotkey', 'openStartMenu', 'openRunDialog', 'showDesktop', 'switchApp', 'copy', 'paste', 'selectAll', 'save', 'closeActiveWindow', 'openTaskManager', 'launchApp', 'openWithDefault', 'closeWindow', 'setWindowState', 'switchWindow', 'seeScreen', 'seeScreenRegion', 'getActiveWindow', 'speak', 'notify', 'runHumanWorkflow']
-  },
-  {
-    id: 'playwright',
-    name: 'Playwright Browser Automation',
-    description: 'Web browser navigation, selector clicking, typing, screenshots, and page evaluation (microsoft/playwright).',
-    actions: ['navigate', 'click', 'type', 'screenshot', 'getContent', 'evaluate', 'close']
-  },
-  {
-    id: 'browserUse',
-    name: 'Browser Use Autonomous Agent',
-    description: 'Autonomous multi-step browser agent loop with interactive element perception (browser-use/browser-use).',
-    actions: ['runBrowserAgent', 'getInteractiveElements', 'getAgentState']
   },
   {
     id: 'stagehand',
@@ -150,12 +130,6 @@ const TOOL_SCHEMAS = [
     name: 'Chrome DevTools MCP',
     description: 'Chrome inspection and debugging via CDP: network, console logs, performance, device emulation (ChromeDevTools/chrome-devtools-mcp).',
     actions: ['inspectNetwork', 'captureConsoleLogs', 'inspectPerformance', 'emulateDevice']
-  },
-  {
-    id: 'playwrightMcp',
-    name: 'Playwright MCP',
-    description: 'Structured browser interaction via Playwright MCP protocol (microsoft/playwright-mcp).',
-    actions: ['pageGoto', 'pageClick', 'pageFill', 'pageScreenshot', 'pageEvaluate']
   },
   {
     id: 'customToolManager',
@@ -191,6 +165,13 @@ async function executeTool(toolName, action, params = [], options = {}) {
 
   const startTime = Date.now();
   const args = Array.isArray(params) ? [...params] : [params];
+  if (toolName === 'shellTool' && action === 'runCommand' && typeof options?.onOutput === 'function') {
+    if (args[0] && typeof args[0] === 'object' && !Array.isArray(args[0])) {
+      args[0] = { ...args[0], onOutput: options.onOutput };
+    } else {
+      args[1] = { ...(args[1] || {}), onOutput: options.onOutput };
+    }
+  }
 
   // 2. Execute action
   let rawResult;
@@ -240,13 +221,9 @@ module.exports = {
   windowsControl,
 
   // Browser Suite
-  playwright,
-  browserUse,
   stagehand,
   browserMcp,
   chromeDevToolsMcp,
-  playwrightMcp,
-  browserSuite,
 
   // Custom Tools Engine
   customToolManager,

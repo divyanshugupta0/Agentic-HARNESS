@@ -1,6 +1,7 @@
 import { $, $$ } from './utils/dom.js';
 import { authService } from './services/firebase.js';
 import { releaseService } from './services/releaseService.js';
+import { skillService } from './services/skillService.js';
 import { renderAuthGateMarkup } from './components/authGate.js';
 import { renderHeaderMarkup } from './components/header.js';
 import { renderKpiGridMarkup } from './components/kpiGrid.js';
@@ -30,6 +31,13 @@ import {
   runSimulatorCheck,
   bindSimulatorEvents
 } from './pages/simulatorPage.js';
+import {
+  renderSkillsPageMarkup,
+  renderSkillsLoading,
+  renderSkillsError,
+  updateSkillsView,
+  bindSkillsEvents
+} from './pages/skillsPage.js';
 
 const SIDEBAR_COLLAPSE_KEY = 'agentic_harness_updater_sidebar_collapsed';
 
@@ -47,6 +55,7 @@ export function mountApp(rootElement) {
             ${renderKpiGridMarkup()}
             ${renderOverviewPageMarkup(feedEndpoint)}
             ${renderPublishPageMarkup()}
+            ${renderSkillsPageMarkup()}
             ${renderHistoryPageMarkup()}
             ${renderHashStudioPageMarkup()}
             ${renderSimulatorPageMarkup()}
@@ -69,6 +78,7 @@ export function mountApp(rootElement) {
     user: null,
     activeRelease: null,
     history: {},
+    skills: {},
     sidebarCollapsed: savedCollapsed,
     mobileMenuOpen: false
   };
@@ -210,6 +220,7 @@ export function mountApp(rootElement) {
       state.activeRelease = activeRelease;
       state.history = history;
       renderAllData();
+      return true;
     } catch (error) {
       state.activeRelease = null;
       state.history = {};
@@ -220,6 +231,26 @@ export function mountApp(rootElement) {
         authMsg.style.color = 'var(--status-error)';
         if (error.status === 401) await authService.signOut();
       }
+      return false;
+    }
+  }
+
+  async function syncSkills() {
+    renderSkillsLoading();
+    try {
+      state.skills = await skillService.fetchPublishedSkills();
+      updateSkillsView(state.skills);
+      return true;
+    } catch (error) {
+      state.skills = {};
+      renderSkillsError(error);
+      showToast(error.message || 'Unable to load the skills registry.', 'error');
+      if (error.status === 401 || error.status === 403) {
+        authMsg.textContent = error.message || 'Your sign-in expired. Please sign in again.';
+        authMsg.style.color = 'var(--status-error)';
+        if (error.status === 401) await authService.signOut();
+      }
+      return false;
     }
   }
 
@@ -231,6 +262,7 @@ export function mountApp(rootElement) {
     if (!user) {
       authGate?.classList.remove('hidden');
       appInterface?.classList.add('hidden');
+      state.skills = {};
       return;
     }
 
@@ -242,6 +274,7 @@ export function mountApp(rootElement) {
     appInterface?.classList.remove('hidden');
     syncNavigationControls();
     syncRegistry();
+    syncSkills();
   }
 
   // Unified sidebar toggle & mobile drawer controls
@@ -353,8 +386,10 @@ export function mountApp(rootElement) {
     btn.classList.add('spinning');
     btn.disabled = true;
     try {
-      await syncRegistry();
-      showToast('Release data synchronized', 'success');
+      const results = await Promise.all([syncRegistry(), syncSkills()]);
+      if (results.every(Boolean)) {
+        showToast('Release and skill registries synchronized', 'success');
+      }
     } finally {
       setTimeout(() => {
         btn.classList.remove('spinning');
@@ -376,6 +411,13 @@ export function mountApp(rootElement) {
       state.activeRelease = res.activeRelease;
       state.history = res.history;
       renderAllData();
+    }
+  });
+
+  bindSkillsEvents({
+    onPublish: async (payload) => {
+      state.skills = await skillService.publishSkill(payload);
+      updateSkillsView(state.skills);
     }
   });
 

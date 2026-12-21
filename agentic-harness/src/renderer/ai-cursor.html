@@ -4,19 +4,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
+    :root { --cursor-color: #1769e8; }
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
-    .ai-pointer { position: relative; width: 46px; height: 54px; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .55)); }
-    .ai-pointer svg { position: absolute; left: 0; top: 0; width: 30px; height: 36px; }
+    .ai-pointer { position: relative; width: 140px; height: 54px; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .58)); }
+    .ai-pointer svg { position: absolute; left: 0; top: 0; width: 28px; height: 34px; }
     .ai-tag {
-      position: absolute; left: 15px; top: 27px; z-index: 1;
-      padding: 2px 5px; border: 1px solid rgba(255,255,255,.9); border-radius: 999px;
-      color: white; background: #1769e8; font: 700 9px/1.2 "Segoe UI", sans-serif;
+      position: absolute; left: 14px; top: 26px; z-index: 1;
+      max-width: 120px; overflow: hidden; text-overflow: ellipsis;
+      padding: 2px 7px; border: 1px solid rgba(255,255,255,.92); border-radius: 999px;
+      color: #fff; background: var(--cursor-color); font: 700 9.5px/1.2 "Segoe UI", sans-serif;
       letter-spacing: .02em; white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
     }
     .ai-pulse {
       position: absolute; left: 1px; top: 1px; width: 13px; height: 13px;
-      border: 2px solid rgba(93, 214, 255, .9); border-radius: 50%;
+      border: 2px solid var(--cursor-color); border-radius: 50%;
       animation: pulse 1.5s ease-out infinite; pointer-events: none;
     }
     @keyframes pulse { 0% { transform: scale(.55); opacity: .95; } 100% { transform: scale(2.1); opacity: 0; } }
@@ -26,9 +29,22 @@
   <div class="ai-pointer" aria-label="AI cursor">
     <span class="ai-pulse"></span>
     <svg viewBox="0 0 30 36" aria-hidden="true">
-      <path d="M2 1.5 2.4 27l6.4-6.1 5.1 11.3 5.2-2.4-5.1-11.1 9.4-.3L2 1.5Z" fill="#f8fbff" stroke="#1259c7" stroke-width="2" stroke-linejoin="round"/>
+      <path id="cursor-path" d="M2 1.5 2.4 27l6.4-6.1 5.1 11.3 5.2-2.4-5.1-11.1 9.4-.3L2 1.5Z" fill="#f8fbff" stroke="#1769e8" stroke-width="2.2" stroke-linejoin="round"/>
     </svg>
-    <span class="ai-tag">AI</span>
+    <span id="cursor-tag" class="ai-tag">AI</span>
   </div>
+  <script>
+    const tagEl = document.getElementById('cursor-tag');
+    const pathEl = document.getElementById('cursor-path');
+    window.setCursorStyle = function(label, color) {
+      if (label) tagEl.textContent = String(label).slice(0, 16);
+      if (color) {
+        document.documentElement.style.setProperty('--cursor-color', color);
+        pathEl.setAttribute('stroke', color);
+      }
+    };
+    const q = new URLSearchParams(location.search);
+    window.setCursorStyle(q.get('label') || 'AI', q.get('color') || '#1769e8');
+  </script>
 </body>
 </html>

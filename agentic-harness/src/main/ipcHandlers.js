@@ -1,14 +1,14 @@
 // IPC handlers for main process
 const { app, ipcMain, session, shell, dialog, BrowserWindow, nativeTheme, clipboard } = require('electron');
 const { showPipWindow, hidePipWindow, updatePipState, togglePipCompact, setPipOpacity } = require('./pipWindow');
-const { showOrbWindow, hideOrbWindow, moveOrbWindow, toggleOrbWindow, updateOrbState, followSystemCursorWithOrb } = require('./orbWindow');
+const { showOrbWindow, hideOrbWindow, moveOrbWindow, toggleOrbWindow, updateOrbState } = require('./orbWindow');
 const {
   createTerminalSession,
   writeTerminalSession,
   interruptTerminalSession,
   killTerminalSession
 } = require('./terminalManager');
-const { showAiCursorForGhostAction, hideAiCursor } = require('./aiCursorWindow');
+const { showAiCursorForGhostAction, showAiCursorAtPoint, hideAiCursor } = require('./aiCursorWindow');
 const fs = require('node:fs');
 const path = require('node:path');
 const { BaseAgent } = require('../agents/baseAgent');
@@ -16,6 +16,7 @@ const { MemoryStore } = require('../memory/memoryStore');
 const { readFile, writeFile } = require('../tools/fsTool');
 const { createSocialLoginHandler } = require('./socialLogin');
 const { createAuthenticatedSessionVerifier } = require('./authSession');
+const { transcribeLocalWhisper, warmupLocalWhisper } = require('../tools/audio/localWhisper');
 const {
   fsTool,
   shellTool,
@@ -26,8 +27,6 @@ const {
   searchTool,
   ghost,
   windowsOperator,
-  playwright,
-  browserUse,
   stagehand,
   customToolManager,
   personaPlex,
@@ -146,7 +145,7 @@ function registerHandlers() {
 
     const availableToolIds = [
       'fsTool', 'shellTool', 'httpTool', 'robot', 'systemTool', 'gitTool', 'searchTool',
-      'ghost', 'windowsOperator', 'playwright', 'browserUse', 'stagehand', 'customToolManager',
+      'ghost', 'windowsOperator', 'stagehand', 'customToolManager',
       'personaPlex', 'liveAudio'
     ];
     const agent = new BaseAgent('research-agent', 'Autonomous Local Assistant', availableToolIds);
@@ -528,33 +527,59 @@ function registerHandlers() {
 
   // Universal Tool Execution IPC Handler
   ipcMain.handle('tool:execute', async (event, { tool, action, params, options }) => {
-    const foregroundPointerAction =
-      (tool === 'robot' && ['moveMouse', 'moveMouseSmooth', 'mouseClick', 'dragMouse', 'mouseScroll', 'runSequence'].includes(action)) ||
-      (tool === 'windowsOperator' && ['moveMouseSmooth', 'click', 'doubleClick', 'rightClick', 'dragAndDrop', 'clickAndType', 'scroll', 'scrollAt', 'runHumanWorkflow'].includes(action));
-    if (foregroundPointerAction) followSystemCursorWithOrb(true);
+    const agentMeta = {
+      agentId: options?.agentId || 'default',
+      agentName: options?.agentName || 'AI'
+    };
     try {
       const isBackgroundPointerAction = tool === 'ghost' &&
         ['clickElement', 'clickCoordinates', 'setText', 'selectElement', 'expandElement', 'scrollWindow', 'pressKeyBackground', 'sendTextBackground'].includes(action);
+      const isSubAgentForegroundPointer =
+        Boolean(options?.agentId) &&
+        ((tool === 'windowsOperator' && ['moveMouseSmooth', 'click', 'doubleClick', 'rightClick', 'clickAndType', 'scrollAt', 'runHumanWorkflow'].includes(action)) ||
+          (tool === 'robot' && ['moveMouse', 'moveMouseSmooth'].includes(action)));
       if (isBackgroundPointerAction) {
-        await showAiCursorForGhostAction(action, params).catch(() => false);
-      } else if ((tool === 'ghost' && action === 'focusWindow') || ['robot', 'windowsOperator'].includes(tool)) {
-        hideAiCursor();
+        await showAiCursorForGhostAction(action, params, agentMeta).catch(() => false);
+      } else if (isSubAgentForegroundPointer) {
+        const arr = Array.isArray(params) ? params : [params];
+        let px = typeof arr[0] === 'object' ? arr[0]?.x : arr[0];
+        let py = typeof arr[0] === 'object' ? arr[0]?.y : arr[1];
+        if (action === 'runHumanWorkflow') {
+          const steps = Array.isArray(arr[0]?.steps) ? arr[0].steps : (Array.isArray(arr[0]) ? arr[0] : []);
+          const coordStep = [...steps].reverse().find((s) => s && Number.isFinite(Number(s.x)) && Number.isFinite(Number(s.y)));
+          if (coordStep) {
+            px = coordStep.x;
+            py = coordStep.y;
+          }
+        }
+        if (px !== undefined && py !== undefined) {
+          await showAiCursorAtPoint(px, py, agentMeta).catch(() => false);
+        }
+      } else if ((tool === 'ghost' && action === 'focusWindow') || (!options?.agentId && ['robot', 'windowsOperator'].includes(tool))) {
+        hideAiCursor(agentMeta.agentId);
       }
-      const result = await executeTool(tool, action, params, options);
-      if (isBackgroundPointerAction && (!result?.success || result.result?.success === false)) hideAiCursor();
+      const toolOptions = { ...(options || {}) };
+      if (tool === 'shellTool' && action === 'runCommand' && typeof toolOptions.toolCallId === 'string') {
+        const sender = event.sender;
+        toolOptions.onOutput = (output) => {
+          if (!sender.isDestroyed()) {
+            sender.send('tool:output', { toolCallId: toolOptions.toolCallId, ...output });
+          }
+        };
+      }
+      const result = await executeTool(tool, action, params, toolOptions);
+      if (isBackgroundPointerAction && (!result?.success || result.result?.success === false)) hideAiCursor(agentMeta.agentId);
       return result;
     } catch (err) {
       if (tool === 'ghost' && ['clickElement', 'clickCoordinates', 'setText', 'selectElement', 'expandElement', 'scrollWindow', 'pressKeyBackground', 'sendTextBackground'].includes(action)) {
-        hideAiCursor();
+        hideAiCursor(agentMeta.agentId);
       }
       return { success: false, error: err.message };
-    } finally {
-      if (foregroundPointerAction) followSystemCursorWithOrb(false);
     }
   });
 
-  ipcMain.handle('ghost:cursor:hide', () => {
-    hideAiCursor();
+  ipcMain.handle('ghost:cursor:hide', (_event, { agentId } = {}) => {
+    hideAiCursor(agentId || null, agentId ? 1800 : 0);
     return { success: true };
   });
 
@@ -787,47 +812,6 @@ function registerHandlers() {
     }
   });
 
-  // Browser Automation IPC Handlers
-  ipcMain.handle('browser:navigate', async (event, url) => {
-    try {
-      return await playwright.navigate(url);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('browser:click', async (event, selector) => {
-    try {
-      return await playwright.click(selector);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('browser:type', async (event, { selector, text }) => {
-    try {
-      return await playwright.type(selector, text);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('browser:screenshot', async (event, outputPath) => {
-    try {
-      return await playwright.screenshot(outputPath);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
-  ipcMain.handle('browser:runAgent', async (event, { goal, options }) => {
-    try {
-      return await browserUse.runBrowserAgent(goal, options);
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  });
-
   ipcMain.handle('stagehand:act', async (event, instruction) => {
     try {
       return await stagehand.act(instruction);
@@ -886,6 +870,15 @@ function registerHandlers() {
   });
 
   // PersonaPlex Live Audio & Full-Duplex Simultaneous Voice IPC Handlers
+  ipcMain.handle('audio:transcribe-local', async (_event, { wavBase64, language, model } = {}) => {
+    try {
+      const result = await transcribeLocalWhisper({ wavBase64, language, model });
+      return { ...result, success: true };
+    } catch (err) {
+      return { success: false, error: err?.message || 'Local Whisper transcription failed' };
+    }
+  });
+
   ipcMain.handle('liveAudio:start', async (event, config) => {
     try {
       return await personaPlex.startLiveAudioSession(config);
@@ -910,9 +903,13 @@ function registerHandlers() {
     }
   });
 
-  ipcMain.handle('liveAudio:warmup', async () => {
+  ipcMain.handle('liveAudio:warmup', async (_event, { whisperModel } = {}) => {
     try {
-      return await personaPlex.warmupTts();
+      const [ttsRes] = await Promise.all([
+        personaPlex.warmupTts(),
+        warmupLocalWhisper({ model: whisperModel || 'base' }).catch(() => null)
+      ]);
+      return ttsRes;
     } catch (err) {
       return { success: false, error: err.message };
     }

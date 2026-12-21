@@ -180,14 +180,14 @@ async function listWindows(titleFilter = '') {
       try {
         $name = $w.Current.Name;
         $h = $w.Current.NativeWindowHandle;
-        $pid = $w.Current.ProcessId;
+        $winPid = $w.Current.ProcessId;
         if ($name -and $name.Trim().Length -gt 0 -and $h -gt 0) {
           $rect = $w.Current.BoundingRectangle;
-          $pName = (Get-Process -Id $pid -ErrorAction SilentlyContinue).ProcessName;
+          $pName = (Get-Process -Id $winPid -ErrorAction SilentlyContinue).ProcessName;
           $results += [PSCustomObject]@{
             handle = $h.ToString();
             title = $name;
-            processId = $pid;
+            processId = $winPid;
             processName = $pName;
             x = [int]$rect.X;
             y = [int]$rect.Y;
@@ -360,8 +360,8 @@ async function scrollWindow(windowQuery, direction = 'down', amount = 'page') {
     numericSteps !== null
       ? 'SmallIncrement'
       : String(amount).toLowerCase() === 'small'
-      ? 'SmallIncrement'
-      : 'LargeIncrement';
+        ? 'SmallIncrement'
+        : 'LargeIncrement';
   const repeatCount = numericSteps ?? (String(amount).toLowerCase() === 'large' ? 3 : 1);
   const decrement = scrollAmount.replace('Increment', 'Decrement');
   const horizontalAmount = dir === 'left' ? decrement : dir === 'right' ? scrollAmount : 'NoAmount';
@@ -563,7 +563,7 @@ async function clickElement(windowQuery, elementQuery) {
   const winLower = String(windowQuery || '').toLowerCase();
   const elLower = String(elementQuery || '').toLowerCase();
   if ((winLower.includes('openanchor') || winLower.includes('agentic harness') || winLower.includes('agentic-harness') || winLower === 'electron') &&
-      (elLower === 'close' || elLower.includes('system.menu.close'))) {
+    (elLower === 'close' || elLower.includes('system.menu.close'))) {
     throw new Error(`Security Violation: Agent is strictly prohibited from closing its own application window.`);
   }
 

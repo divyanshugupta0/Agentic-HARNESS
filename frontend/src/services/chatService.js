@@ -8,7 +8,8 @@ import { providerService } from './providerService.js';
 import { fileService } from './fileService.js';
 import { liveSubAgentStore, executeLiveSubAgent, messageLiveSubAgent } from './multiAgentService.js';
 import { createDiagnostic, ERROR_CATEGORIES } from '../utils/diagnostics.js';
-import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../utils/toolLoop.js';
+import { buildProgressiveToolSystemPrompt, getToolCallBatchSignature, parseToolCalls, processProgressiveToolCall, shouldSuppressRepeatedToolCallBatch, stripToolCallBlocks } from '../utils/toolLoop.js';
+import { formatDisplayValue, formatExecutionStep } from '../utils/displayFormatters.js';
 import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools.js';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -17,6 +18,7 @@ const ACTIVE_CONV_KEY = 'agentic_harness_active_conv';
 const MAX_UNDO_FILE_CHARS = 4 * 1024 * 1024;
 const MAX_UNDO_MEMORY_CHARS = 16 * 1024 * 1024;
 const MAX_UNDO_ACTIONS = 40;
+const MAX_STREAMED_TOOL_OUTPUT_PER_CHANNEL = 6000;
 const SCREEN_REQUIRED_ACTIONS = new Set([
   'moveMouse', 'moveMouseSmooth', 'mouseClick', 'dragMouse', 'mouseScroll', 'typeString', 'typeStringDelayed', 'keyTap', 'runSequence',
   'click', 'doubleClick', 'rightClick', 'dragAndDrop', 'scroll', 'scrollAt', 'clickAndType', 'type', 'pressHotkey',
@@ -62,14 +64,25 @@ function sleepWithAbort(ms, signal) {
 }
 
 function compactLoopMessages(loopMessages, protectedPrefixCount, maxChars = 24000) {
-  const totalChars = () => loopMessages.reduce((sum, m) => sum + String(m?.content || '').length, 0);
-  if (totalChars() <= maxChars) return false;
+  let total = 0;
+  for (let i = 0; i < loopMessages.length; i += 1) {
+    total += String(loopMessages[i]?.content || '').length;
+  }
+  if (total <= maxChars) return false;
 
   let compactedAny = false;
   const protectedTailStart = Math.max(1, loopMessages.length - 4);
+  const startIdx = Math.max(1, protectedPrefixCount);
+
+  const replaceContent = (msg, nextContent) => {
+    const prevLen = String(msg.content || '').length;
+    msg.content = nextContent;
+    total += nextContent.length - prevLen;
+    compactedAny = true;
+  };
 
   // Pass 1: Compact older tool & sub-agent result messages
-  for (let i = Math.max(1, protectedPrefixCount); i < protectedTailStart; i += 1) {
+  for (let i = startIdx; i < protectedTailStart; i += 1) {
     const msg = loopMessages[i];
     if (
       msg?.role === 'user' &&
@@ -80,36 +93,46 @@ function compactLoopMessages(loopMessages, protectedPrefixCount, maxChars = 2400
       msg.content.length > 300
     ) {
       const firstLine = msg.content.split('\n')[0];
-      msg.content = `${firstLine}\n[compacted ${msg.content.length} chars]`;
-      compactedAny = true;
-      if (totalChars() <= maxChars) return true;
+      replaceContent(msg, `${firstLine}\n[compacted ${msg.content.length} chars]`);
+      if (total <= maxChars) return true;
     }
   }
 
   // Pass 2: Compact older assistant tool_call payloads
-  for (let i = Math.max(1, protectedPrefixCount); i < protectedTailStart; i += 1) {
+  for (let i = startIdx; i < protectedTailStart; i += 1) {
     const msg = loopMessages[i];
     if (msg?.role === 'assistant' && typeof msg.content === 'string' && msg.content.length > 300) {
-      msg.content = `${msg.content.slice(0, 180)}\n...[compacted assistant turn]`;
-      compactedAny = true;
-      if (totalChars() <= maxChars) return true;
+      const stripped = msg.content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      replaceContent(msg, `${stripped.slice(0, 180)}\n...[compacted assistant turn]`);
+      if (total <= maxChars) return true;
     }
   }
 
-  // Pass 3: Drop oldest middle turns (keeping system prompt [0] and the most recent 4 messages)
-  while (totalChars() > maxChars && loopMessages.length > 5) {
-    loopMessages.splice(1, 1);
+  // Pass 3: Drop oldest middle turns (never drop system [0], last 4 messages, or the active user prompt)
+  let dropIdx = 1;
+  while (total > maxChars && loopMessages.length > 5 && dropIdx < loopMessages.length - 4) {
+    const candidate = loopMessages[dropIdx];
+    const isCurrentUserPrompt =
+      dropIdx === protectedPrefixCount - 1 && candidate?.role === 'user';
+    if (isCurrentUserPrompt) {
+      dropIdx += 1;
+      continue;
+    }
+    total -= String(candidate?.content || '').length;
+    loopMessages.splice(dropIdx, 1);
     compactedAny = true;
   }
 
   // Pass 4: Hard-cap any remaining oversized non-system message
-  if (totalChars() > maxChars) {
+  if (total > maxChars) {
     for (let i = 1; i < loopMessages.length; i += 1) {
       const msg = loopMessages[i];
       if (typeof msg?.content === 'string' && msg.content.length > 2500) {
-        msg.content = `${msg.content.slice(0, 1500)}\n...[compacted for context limit]...\n${msg.content.slice(-600)}`;
-        compactedAny = true;
-        if (totalChars() <= maxChars) break;
+        replaceContent(
+          msg,
+          `${msg.content.slice(0, 1500)}\n...[compacted for context limit]...\n${msg.content.slice(-600)}`
+        );
+        if (total <= maxChars) break;
       }
     }
   }
@@ -122,6 +145,7 @@ class ChatService {
     this.conversations = this.loadConversations();
     this.activeConversationId = this.loadActiveConversationId();
     this.activeAbortController = null;
+    this.activeRun = null;
     this.pendingQuestions = new Map();
     this.fileUndoActions = new Map();
     this.activeTarget = providerService.getActiveTarget();
@@ -131,6 +155,10 @@ class ChatService {
   }
 
   abortActiveRun() {
+    if (this.activeRun) {
+      this.activeRun.acceptingSteering = false;
+      this.activeRun = null;
+    }
     if (this.pendingQuestions.size > 0) {
       this.pendingQuestions.forEach(({ reject }) => {
         try {
@@ -153,6 +181,34 @@ class ChatService {
       } catch (_) {}
       this.activeAbortController = null;
     }
+  }
+
+  steerActiveRun(content) {
+    const text = String(content || '').trim();
+    const run = this.activeRun;
+    if (!text || !run?.acceptingSteering || run.abortController.signal.aborted) {
+      return { success: false, error: 'There is no active agent run to steer.' };
+    }
+
+    const message = {
+      id: `msg-steer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      role: 'user',
+      content: text,
+      isSteering: true,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+    run.conversation.messages.push(message);
+    const assistantIndex = run.conversation.messages.indexOf(run.assistantMessage);
+    if (assistantIndex !== -1) {
+      run.conversation.messages.splice(assistantIndex, 1);
+      const steeringIndex = run.conversation.messages.indexOf(message);
+      run.conversation.messages.splice(steeringIndex + 1, 0, run.assistantMessage);
+    }
+    run.conversation.updatedAt = new Date().toISOString();
+    run.steeringMessages.push({ content: text, messageId: message.id });
+    this.saveConversations();
+    if (run.onUpdate) run.onUpdate(run.conversation);
+    return { success: true, message };
   }
 
   submitQuestionResponse(questionId, payload) {
@@ -388,6 +444,7 @@ class ChatService {
 
   async sendMessage(content, { modelId = null, tools = [], images = [], files = [], onUpdate, onAssistantText } = {}) {
     const enabledTools = Array.isArray(tools) && tools.length > 0 ? tools : DEFAULT_ACTIVE_TOOLS;
+    const discoveredTools = new Set();
     let lastStreamUpdateAt = 0;
     let streamUpdateTimer = null;
     const updateStream = (flush = false) => {
@@ -458,7 +515,7 @@ class ChatService {
       }
     }
 
-    const target =
+    let target =
       this.activeTarget && (!modelId || this.activeTarget.model?.id === modelId)
         ? this.activeTarget
         : providerService.getActiveTarget(modelId);
@@ -509,12 +566,21 @@ class ChatService {
     };
 
     conv.messages.push(assistantMessage);
-    liveSubAgentStore.startTask(content);
+    const planRunId = liveSubAgentStore.startTask(content);
     if (onUpdate) onUpdate(conv);
 
     this.abortActiveRun();
     const abortController = new AbortController();
     this.activeAbortController = abortController;
+    const runContext = {
+      conversation: conv,
+      assistantMessage,
+      abortController,
+      onUpdate,
+      steeringMessages: [],
+      acceptingSteering: true
+    };
+    this.activeRun = runContext;
 
     try {
       const activeProject = fileService.getProjectRoot();
@@ -539,32 +605,64 @@ class ChatService {
       });
 
       const loopMessages = [
-        { role: 'system', content: buildToolSystemPrompt(enabledTools, activeProject, content) },
+        { role: 'system', content: buildProgressiveToolSystemPrompt(enabledTools, activeProject, content) },
         ...baseHistory
       ];
+      const appendSteeringInstructions = () => {
+        const steeringMessages = runContext.steeringMessages.splice(0);
+        if (steeringMessages.length === 0) return false;
+        loopMessages.push({
+          role: 'user',
+          content: [
+            'Live steering from the user during this run. Keep the original request active unless this instruction changes it. Apply these instructions before taking further actions, and do not repeat already completed work:',
+            ...steeringMessages.map(({ content: steeringText }) => `- ${steeringText}`)
+          ].join('\n')
+        });
+        return true;
+      };
+      const isFastOrSmallModel = /(?:^|[:\-/])(?:1b|2b|3b|4b|7b|8b|mini|lite|flash|haiku)\b/i.test(String(target?.model?.id || ''));
+      const loopCharBudget = isFastOrSmallModel ? 14000 : 24000;
       const protectedPrefixCount = loopMessages.length;
-      compactLoopMessages(loopMessages, 1, 24000);
+      compactLoopMessages(loopMessages, 1, loopCharBudget);
 
       const maxToolTurns = 30;
+      let turnLimit = maxToolTurns;
       let pendingTurnImages = [];
       let desktopScreenObserved = false;
       let emptyResponseRetries = 0;
+      let toollessActionRetries = 0;
+      let successfulToolActions = 0;
+      let lastToolBatchSignature = '';
+      let repeatedToolBatchCount = 0;
+      let previousBatchHadBlockedActions = false;
+      let blockedActionRetries = 0;
+      let groqModelRefreshAttempted = false;
       const askedQuestionAnswers = new Map();
+      const desktopToolsEnabled = enabledTools.some((tool) => ['windowsOperator', 'robot', 'ghost'].includes(tool));
+      const toolActionRequested =
+        enabledTools.length > 0 &&
+        !/^\s*(how|what|why|when|where|who)\b/i.test(String(content || '')) &&
+        /\b(open|launch|start|close|click|press|type|enter|fill|select|switch|move|drag|scroll|save|search|look up|look for|find|research|browse|navigate|visit|go to|play|send|create|delete|install|change|minimize|maximize|read|write|edit|run|execute|check|verify|inspect|analyze|compare|calculate)\b/i.test(String(content || ''));
+      const desktopActionRequested = desktopToolsEnabled &&
+        /\b(app|desktop|window|screen|mouse|cursor|click|button|hotkey|shortcut|browser|website|url|youtube|spotify|notepad|calculator|terminal|outlook|teams|vscode|edge|chrome|tab|minimize|maximize|scroll|drag|play)\b/i.test(String(content || ''));
 
-      for (let turn = 0; turn < maxToolTurns; turn++) {
+      for (let turn = 0; turn < turnLimit; turn++) {
         if (abortController.signal.aborted) break;
 
+        liveSubAgentStore.beginPlanningTurn(planRunId);
         let turnVisibleText = '';
 
         const turnImages = turn === 0 ? images : pendingTurnImages;
         pendingTurnImages = [];
 
-        const isFinalSynthesisTurn = turn === maxToolTurns - 1;
+        const isFinalSynthesisTurn = turn === turnLimit - 1;
+        let finalSynthesisMessage = null;
         if (isFinalSynthesisTurn) {
-          loopMessages.push({
+          finalSynthesisMessage = {
             role: 'user',
             content: 'Provide the final answer now. Do not emit tool calls. Keep it to one short sentence, two at most. State the outcome or the specific blocker; omit the plan, action-by-action recap, and generic offers.'
-          });
+          };
+          loopMessages.push(finalSynthesisMessage);
         }
 
         const turnBlockStart = assistantMessage.blocks.length;
@@ -724,6 +822,9 @@ class ChatService {
               }
             }
 
+            if (!localVisionTarget && fallbackIdx > 0) {
+              target = activeTurnTarget;
+            }
             break;
           } catch (attemptErr) {
             if (attemptErr?.name === 'AbortError' || abortController.signal.aborted) {
@@ -732,6 +833,40 @@ class ChatService {
             const errStatus = attemptErr?.status || responseStatus;
             const isCtxErr = isContextLengthError(attemptErr, errStatus);
             const isNetworkErr = /failed to fetch|networkerror|econnrefused|fetch failed/i.test(String(attemptErr?.message || ''));
+            const isUnavailableModel = [400, 404].includes(Number(errStatus)) &&
+              /model.{0,80}(not found|not available|not supported|decommission|does not exist)|model_not_found/i.test(String(attemptErr?.message || ''));
+            if (
+              isUnavailableModel &&
+              activeTurnTarget.provider.type === 'groq' &&
+              !groqModelRefreshAttempted
+            ) {
+              groqModelRefreshAttempted = true;
+              const refreshed = await providerService.fetchAndSyncModels(activeTurnTarget.provider.id);
+              const liveModels = refreshed.success ? refreshed.models : [];
+              const replacement = liveModels.find((model) => model.id === 'openai/gpt-oss-120b') || liveModels[0];
+              if (replacement) {
+                const refreshedTarget = { ...activeTurnTarget, model: replacement };
+                fallbackChain[fallbackIdx] = refreshedTarget;
+                if (target.provider.id === activeTurnTarget.provider.id) target = refreshedTarget;
+                providerService.setActiveTarget({ providerId: activeTurnTarget.provider.id, modelId: replacement.id });
+                assistantMessage.blocks.length = blockCountBeforeAttempt;
+                assistantMessage.content = assistantMessage.blocks
+                  .filter((b) => b.type === 'text')
+                  .map((b) => b.text)
+                  .join('\n\n');
+                assistantMessage.thinking = assistantMessage.blocks
+                  .filter((b) => b.type === 'thinking')
+                  .map((b) => b.text)
+                  .join('\n\n');
+                assistantMessage.executionSteps.push({
+                  label: `Groq model refreshed -> ${replacement.name || replacement.id}`,
+                  detail: 'The selected model is unavailable; continuing with a model returned by Groq.',
+                  status: 'completed'
+                });
+                if (onUpdate) onUpdate(conv);
+                continue;
+              }
+            }
             const canFallback = !localVisionTarget && (isTransientModelError(attemptErr, errStatus) || isNetworkErr) && (fallbackIdx + 1 < fallbackChain.length);
             if (!canFallback && (!isTransientModelError(attemptErr, errStatus) && !isCtxErr) || attempt >= maxTransientRetries) {
               throw attemptErr;
@@ -751,9 +886,16 @@ class ChatService {
             if (canFallback) {
               fallbackIdx += 1;
               const nextTarget = fallbackChain[fallbackIdx];
+              const fallbackReason = Number(errStatus) === 429
+                ? 'request rate limited'
+                : [502, 503, 504, 529].includes(Number(errStatus))
+                  ? `HTTP ${errStatus}`
+                  : isNetworkErr
+                    ? 'network error'
+                    : 'transient provider error';
               assistantMessage.executionSteps.push({
                 label: `Fallback -> ${nextTarget.provider.name}`,
-                detail: nextTarget.model.id,
+                detail: `${nextTarget.model.id} (${fallbackReason})`,
                 status: 'completed'
               });
               if (onUpdate) onUpdate(conv);
@@ -779,9 +921,90 @@ class ChatService {
 
         const rawCalls = parseToolCalls(turnRawText);
         const toolCalls = rawCalls.length > 0 ? rawCalls : parseToolCalls(turnThinkingText);
+        const discoveredToolsAtTurnStart = new Set(discoveredTools);
+        const continueWithSteering = (supersededTurnMessage) => {
+          if (!appendSteeringInstructions()) return false;
+          const steeringInstruction = loopMessages.pop();
+          if (finalSynthesisMessage) {
+            const finalPromptIndex = loopMessages.indexOf(finalSynthesisMessage);
+            if (finalPromptIndex >= 0) loopMessages.splice(finalPromptIndex, 1);
+            turnLimit += 1;
+          }
+          loopMessages.push({
+            role: 'assistant',
+            content: supersededTurnMessage
+          });
+          loopMessages.push(steeringInstruction);
+          assistantMessage.blocks.length = turnBlockStart;
+          assistantMessage.content = assistantMessage.blocks
+            .filter((block) => block.type === 'text')
+            .map((block) => block.text)
+            .join('\n\n');
+          assistantMessage.thinking = assistantMessage.blocks
+            .filter((block) => block.type === 'thinking')
+            .map((block) => block.text)
+            .join('\n\n');
+          if (onUpdate) onUpdate(conv);
+          return true;
+        };
+        if (continueWithSteering(
+          toolCalls.length > 0
+            ? 'The previous turn was superseded by user steering before its requested actions were executed.'
+            : 'The previous response was superseded by user steering before the run was finalized.'
+        )) continue;
         if (toolCalls.length === 0) {
+          if (previousBatchHadBlockedActions && !isFinalSynthesisTurn && blockedActionRetries < 2) {
+            blockedActionRetries += 1;
+            assistantMessage.blocks.length = turnBlockStart;
+            assistantMessage.content = assistantMessage.blocks
+              .filter((block) => block.type === 'text')
+              .map((block) => block.text)
+              .join('\n\n');
+            assistantMessage.thinking = assistantMessage.blocks
+              .filter((block) => block.type === 'thinking')
+              .map((block) => block.text)
+              .join('\n\n');
+            loopMessages.push({ role: 'assistant', content: turnRawText || turnThinkingText || '' });
+            loopMessages.push({
+              role: 'user',
+              content: 'The previous execution ledger contains a blocked action, so the task is not yet verified as complete. Do not stop with a success-style final answer. Try a materially different recovery or verification tool call. If no safe or available recovery exists, state the specific blocker and why it prevents completion.'
+            });
+            if (onUpdate) onUpdate(conv);
+            continue;
+          }
+          const narratedAction =
+            /\b(?:i(?:'| a)m going to|i will|i['’]ll|let me|first[, ]|next[, ])[^.!?\n]{0,80}\b(search|look up|look for|find|open|launch|start|close|click|press|type|enter|fill|select|switch|move|drag|scroll|save|navigate|visit|play|send|create|delete|install|change|run|execute|check|verify|inspect|analyze|compare|calculate|read|write|edit)\b|\b(opening|launching|clicking|typing|navigating|search(?:ing)?|looking up|looking for|finding|switching|starting|closing|entering|filling|saving|playing|sending|checking|running|reading|writing|editing)\b/i.test(turnRawText);
+          if (
+            (toolActionRequested || narratedAction) &&
+            !isFinalSynthesisTurn &&
+            toollessActionRetries < 2 &&
+            (successfulToolActions === 0 || narratedAction)
+          ) {
+            toollessActionRetries += 1;
+            assistantMessage.blocks.length = turnBlockStart;
+            assistantMessage.content = assistantMessage.blocks
+              .filter((block) => block.type === 'text')
+              .map((block) => block.text)
+              .join('\n\n');
+            assistantMessage.thinking = assistantMessage.blocks
+              .filter((block) => block.type === 'thinking')
+              .map((block) => block.text)
+              .join('\n\n');
+            loopMessages.push({ role: 'assistant', content: turnRawText || turnThinkingText || '' });
+            loopMessages.push({
+              role: 'user',
+              content: desktopActionRequested
+                ? 'Your previous response used normal text and did not perform the requested desktop action. Continue the task now by calling the appropriate enabled desktop tool. Do not narrate a plan. If you need screen context, call windowsOperator.seeScreen first. Only give a final answer after the action is complete or you can state a specific blocker.'
+                : 'Your previous response used normal text without using a tool for the requested task. Continue now by calling the appropriate enabled tool. Do not narrate a plan. Only give a final answer after completing the requested work or identifying a specific blocker.'
+            });
+            if (onUpdate) onUpdate(conv);
+            continue;
+          }
           if (typeof onAssistantText === 'function') {
             try { onAssistantText(turnVisibleText, { turn, final: true, raw: turnRawText }); } catch (_) { }
+          }
+          if (continueWithSteering('The previous response was superseded by user steering before the run was finalized.')) {
+            continue;
           }
           if (!assistantMessage.content && !isFinalSynthesisTurn && emptyResponseRetries < 2) {
             emptyResponseRetries += 1;
@@ -801,6 +1024,14 @@ class ChatService {
           break;
         }
 
+        if (isFinalSynthesisTurn) {
+          const finalText = 'Task may be incomplete: the agent reached its tool-turn limit while requesting another action, so it could not verify completion.';
+          assistantMessage.blocks.length = turnBlockStart;
+          assistantMessage.content = finalText;
+          assistantMessage.blocks.push({ type: 'text', text: finalText });
+          break;
+        }
+
         // Tool-call turns often include a long spoken-style preamble. Keep the
         // execution trace in tool blocks and show the user only the final result.
         assistantMessage.blocks.splice(turnBlockStart);
@@ -813,25 +1044,48 @@ class ChatService {
           .map((block) => block.text)
           .join('\n\n');
 
-        const UI_SEQUENTIAL_TOOLS = new Set(['robot', 'windowsOperator', 'ghost', 'playwright', 'browserUse', 'stagehand']);
+        const UI_SEQUENTIAL_TOOLS = new Set(['robot', 'windowsOperator', 'ghost', 'stagehand']);
         const hasSequentialUi = toolCalls.some((c) =>
           UI_SEQUENTIAL_TOOLS.has(c.tool) ||
           (c.tool === 'fsTool' && ['writeFile', 'appendFile', 'deleteFile'].includes(c.action))
         );
+        const toolBatchSignature = getToolCallBatchSignature(toolCalls);
+        const repeatedToolBatch = shouldSuppressRepeatedToolCallBatch(toolCalls, lastToolBatchSignature);
+        if (repeatedToolBatch) {
+          repeatedToolBatchCount += 1;
+        } else {
+          lastToolBatchSignature = toolBatchSignature;
+          repeatedToolBatchCount = 0;
+        }
+        const planTaskIds = liveSubAgentStore.enqueuePlanTasks(toolCalls, planRunId);
+        if (repeatedToolBatch) {
+          planTaskIds.forEach((id) =>
+            liveSubAgentStore.updatePlanTask(id, 'blocked', 'Repeated tool batch prevented by the loop guard', planRunId)
+          );
+        }
         const toolResultSummaries = [];
         let mutatedFiles = false;
 
-        const runSingleTool = async (toolCall) => {
-          if (
-            toolCall.tool !== 'chatTool' &&
-            toolCall.tool !== 'questionTool' &&
-            !(enabledTools.includes(toolCall.tool) || (toolCall.tool === 'searchTool' && enabledTools.includes('webSearch')))
-          ) {
-            const stepLabel = `${toolCall.tool}.${toolCall.action}() → disabled`;
-            assistantMessage.blocks.push({ type: 'tool', label: stepLabel, status: 'failed' });
+        const executeToolCall = async (toolCall) => {
+          const toolAccess = processProgressiveToolCall(
+            toolCall,
+            enabledTools,
+            discoveredTools,
+            discoveredToolsAtTurnStart
+          );
+          if (toolAccess.handled) {
+            const stepLabel = toolAccess.label;
+            const toolBlock = {
+              type: 'tool',
+              label: stepLabel,
+              status: toolAccess.success ? 'ok' : 'failed',
+              result: toolAccess.result
+            };
+            assistantMessage.blocks.push(toolBlock);
             assistantMessage.executionSteps.push(stepLabel);
+            if (toolAccess.success) successfulToolActions += 1;
             if (onUpdate) onUpdate(conv);
-            return `[Tool Result for ${toolCall.tool}.${toolCall.action}]\nError: this tool is disabled. Enable it in the Tools menu before using it.`;
+            return toolAccess.result;
           }
 
           if (requiresFreshDesktopScreen(toolCall.tool, toolCall.action) && !desktopScreenObserved) {
@@ -874,8 +1128,8 @@ class ChatService {
               const res = await messageLiveSubAgent({
                 id: targetId,
                 instruction,
-                selectedModel,
-                activeTools,
+                selectedModel: target?.model?.id || modelId,
+                activeTools: enabledTools,
                 signal: abortController.signal
               });
               msgBlock.status = res.success ? 'ok' : 'failed';
@@ -931,7 +1185,7 @@ class ChatService {
                   name: t?.name || 'Sub-Agent',
                   role: t?.role || 'Specialist Sub-Agent',
                   task: t?.task || t?.prompt || String(t || ''),
-                  selectedModel,
+                  selectedModel: target?.model?.id || modelId,
                   activeTools: Array.isArray(t?.tools) && t.tools.length > 0 ? t.tools : enabledTools,
                   signal: abortController.signal
                 })
@@ -984,10 +1238,10 @@ class ChatService {
               const options =
                 normType === 'confirm' && rawOpts.length === 0
                   ? [{ label: 'Yes', value: 'yes' }, { label: 'No', value: 'no' }]
-                  : rawOpts.map((o) => (typeof o === 'string' ? { label: o, value: o } : { label: o.label || o.value || String(o), value: o.value || o.label || String(o), description: o.description || '' }));
+                  : rawOpts.map((o) => (typeof o === 'string' ? { label: o, value: o } : { label: formatDisplayValue(o.label || o.value || o), value: o.value || o.label || formatDisplayValue(o), description: formatDisplayValue(o.description || '') }));
               return {
                 id: obj.id || `q-${idx + 1}`,
-                question: obj.question || obj.prompt || obj.label || 'Please provide input:',
+                question: formatDisplayValue(obj.question || obj.prompt || obj.label || 'Please provide input:'),
                 type: normType,
                 options,
                 placeholder: obj.placeholder || '',
@@ -1087,11 +1341,11 @@ class ChatService {
               if (q?.type === 'password') return val ? '••••••••' : '—';
               if (Array.isArray(val)) {
                 if (val.length === 0) return '—';
-                return val.map((item) => q?.options?.find((o) => o.value === item)?.label || item).join(', ');
+                return val.map((item) => q?.options?.find((o) => o.value === item)?.label || formatDisplayValue(item)).join(', ');
               }
-              if (val === undefined || val === null || String(val).trim() === '') return '—';
+              if (val === undefined || val === null || formatDisplayValue(val).trim() === '') return '—';
               const matched = q?.options?.find((o) => o.value === val);
-              return matched ? matched.label : String(val);
+              return matched ? matched.label : formatDisplayValue(val);
             };
 
             if (!answerPayload?.cancelled) {
@@ -1155,10 +1409,17 @@ class ChatService {
 
           const argPreview = JSON.stringify(toolCall.params || []).slice(1, -1);
           const shortArgs = argPreview.length > 60 ? `${argPreview.slice(0, 57)}...` : argPreview;
+          const isShellRunCommand = toolCall.tool === 'shellTool' && toolCall.action === 'runCommand';
+          const shellToolCallId = isShellRunCommand
+            ? `${assistantMessage.id}-shell-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+            : null;
           const toolBlock = {
             type: 'tool',
             label: `${toolCall.tool}.${toolCall.action}(${shortArgs})`,
-            status: 'running'
+            status: 'running',
+            ...(isShellRunCommand
+              ? { result: 'Waiting for process output…', isStreaming: true }
+              : {})
           };
           assistantMessage.blocks.push(toolBlock);
           assistantMessage.executionSteps.push(toolBlock.label);
@@ -1167,7 +1428,7 @@ class ChatService {
           const startedAt = Date.now();
           const toolOptions = {};
           const isFileMutation = toolCall.tool === 'fsTool' &&
-            ['writeFile', 'appendFile', 'deleteFile'].includes(toolCall.action);
+            ['editFile', 'multiEditFile', 'writeFile', 'appendFile', 'deleteFile'].includes(toolCall.action);
           const firstParam = Array.isArray(toolCall.params) ? toolCall.params[0] : toolCall.params;
           const targetPath = typeof firstParam === 'string'
             ? firstParam
@@ -1190,6 +1451,7 @@ class ChatService {
             label: toolCall.action
           });
           const toolCallPayload = { ...toolCall };
+          let shellCommandText = '';
           if (toolCallPayload.tool === 'shellTool' && toolCallPayload.action === 'runCommand') {
             const projPath = fileService.getProjectRoot()?.path;
             const rawParams = Array.isArray(toolCallPayload.params) ? [...toolCallPayload.params] : [toolCallPayload.params];
@@ -1201,28 +1463,53 @@ class ChatService {
               }
               toolCallPayload.params = rawParams;
             }
+            const cmdArg = Array.isArray(toolCallPayload.params) ? toolCallPayload.params[0] : toolCallPayload.params;
+            shellCommandText = typeof cmdArg === 'string' ? cmdArg : (cmdArg?.cmd || cmdArg?.command || '');
           }
 
+          let unsubscribeToolOutput = null;
+          const streamedOutput = { stdout: '', stderr: '' };
+          if (isShellRunCommand) {
+            toolOptions.toolCallId = shellToolCallId;
+            unsubscribeToolOutput = api.on('tool:output', (output) => {
+              if (output?.toolCallId !== shellToolCallId || typeof output.data !== 'string') return;
+              const stream = output.stream === 'stderr' ? 'stderr' : 'stdout';
+              streamedOutput[stream] = `${streamedOutput[stream]}${output.data}`
+                .slice(-MAX_STREAMED_TOOL_OUTPUT_PER_CHANNEL);
+              const sections = [];
+              if (streamedOutput.stdout) sections.push(`stdout:\n${streamedOutput.stdout}`);
+              if (streamedOutput.stderr) sections.push(`stderr:\n${streamedOutput.stderr}`);
+              toolBlock.result = sections.join('\n\n') || 'Waiting for process output…';
+              toolBlock.hasStreamedOutput = true;
+              updateStream();
+            });
+          }
           const toolRes = await api.send('tool:execute', {
             ...toolCallPayload,
             options: toolOptions
           }).catch((e) => ({
             success: false,
             error: e.message
-          }));
+          })).finally(() => {
+            if (typeof unsubscribeToolOutput === 'function') unsubscribeToolOutput();
+          });
+          if (isShellRunCommand) {
+            toolBlock.isStreaming = false;
+            updateStream();
+          }
+          const rawResult = toolRes?.result ?? toolRes;
+          const stepOk = Boolean(toolRes?.success) &&
+            !(rawResult && typeof rawResult === 'object' && rawResult.success === false);
 
           if (
-            toolCall.tool === 'shellTool' &&
-            toolCall.action === 'runCommand' &&
+            isShellRunCommand &&
             typeof window !== 'undefined'
           ) {
-            const cmdArg = Array.isArray(toolCallPayload.params) ? toolCallPayload.params[0] : toolCallPayload.params;
-            const cmdText = typeof cmdArg === 'string' ? cmdArg : (cmdArg?.cmd || cmdArg?.command || '');
             const r = toolRes?.result || {};
             window.dispatchEvent(
               new CustomEvent('workspace:terminal-log', {
                 detail: {
-                  cmd: cmdText,
+                  cmd: shellCommandText,
                   cwd: fileService.getProjectRoot()?.path || '',
                   stdout: r.stdout || '',
                   stderr: r.stderr || (toolRes?.success ? '' : toolRes?.error || ''),
@@ -1236,26 +1523,25 @@ class ChatService {
           const elapsedMs = toolRes?.durationMs ?? (Date.now() - startedAt);
           liveSubAgentStore.upsertNode({
             id: workerNodeId,
-            status: toolRes?.success ? 'completed' : 'error',
-            output: toolRes?.success
+            status: stepOk ? 'completed' : 'error',
+            output: stepOk
               ? `${toolCall.action} ok (${elapsedMs}ms)`
-              : toolRes?.error || 'Failed'
+              : rawResult?.error || toolRes?.error || 'Failed'
           });
           liveSubAgentStore.addHandoff({
             from: 'Coordinator',
             to: toolCall.tool,
             label: toolCall.action,
-            payload: toolRes?.success ? `ok (${elapsedMs}ms)` : toolRes?.error || 'failed',
-            status: toolRes?.success ? 'completed' : 'stopped'
+            payload: stepOk ? `ok (${elapsedMs}ms)` : rawResult?.error || toolRes?.error || 'failed',
+            status: stepOk ? 'completed' : 'stopped'
           });
 
-          const rawResult = toolRes?.result ?? toolRes;
           if (toolCall.tool === 'windowsOperator' && ['seeScreen', 'seeScreenRegion'].includes(toolCall.action)) {
-            desktopScreenObserved = Boolean(toolRes?.success && rawResult && typeof rawResult.screenText === 'string');
-          } else if (toolRes?.success && requiresFreshDesktopScreen(toolCall.tool, toolCall.action)) {
+            desktopScreenObserved = Boolean(stepOk && rawResult && typeof rawResult.screenText === 'string');
+          } else if (stepOk && requiresFreshDesktopScreen(toolCall.tool, toolCall.action)) {
             desktopScreenObserved = false;
           }
-          if (toolRes?.success && rawResult && typeof rawResult === 'object') {
+          if (stepOk && rawResult && typeof rawResult === 'object') {
             const b64 = rawResult.base64 || rawResult.imageBase64 || rawResult.screenshot;
             if (typeof b64 === 'string' && b64.length > 100) {
               const cleanB64 = b64.includes(',') ? b64.split(',')[1] : b64;
@@ -1282,18 +1568,20 @@ class ChatService {
                 return val;
               })
             : `Error: ${toolRes?.error || 'Tool execution failed'}`;
-          const maxSummaryChars = isScreenPerception ? 18000 : 3500;
+          const maxSummaryChars = isScreenPerception
+            ? (isFastOrSmallModel ? 10000 : 18000)
+            : (isFastOrSmallModel ? 2200 : 3500);
           const resultSummary = sanitizedPayload.length > maxSummaryChars
             ? isScreenPerception
-              ? `${sanitizedPayload.slice(0, 15000)}\n...[screen details truncated]...\n${sanitizedPayload.slice(-2500)}`
-              : `${sanitizedPayload.slice(0, 2500)}\n...[truncated]...\n${sanitizedPayload.slice(-800)}`
+              ? `${sanitizedPayload.slice(0, maxSummaryChars - 2500)}\n...[screen details truncated]...\n${sanitizedPayload.slice(-2000)}`
+              : `${sanitizedPayload.slice(0, maxSummaryChars - 900)}\n...[truncated]...\n${sanitizedPayload.slice(-700)}`
             : sanitizedPayload;
 
           const nestedCount =
             toolCall.tool === 'robot' && toolCall.action === 'runSequence' && Array.isArray(rawResult?.results)
               ? ` [${rawResult.results.length} steps]`
               : '';
-          const stepOk = Boolean(toolRes?.success) && !(rawResult && typeof rawResult === 'object' && rawResult.success === false);
+          if (stepOk) successfulToolActions += 1;
           toolBlock.status = stepOk ? 'ok' : 'failed';
           toolBlock.label = `${toolCall.tool}.${toolCall.action}(${shortArgs})${nestedCount} → ${stepOk ? 'ok' : 'failed'} (${elapsedMs}ms)`;
           toolBlock.result = `[Tool Result for ${toolCall.tool}.${toolCall.action}]\n${resultSummary}`;
@@ -1317,21 +1605,72 @@ class ChatService {
             toolBlock.undoUnavailableReason = 'Undo is unavailable for this file.';
           }
 
-          if (toolRes?.success && isFileMutation) mutatedFiles = true;
+          if (stepOk && isFileMutation) mutatedFiles = true;
           if (onUpdate) onUpdate(conv);
 
           return `[Tool Result for ${toolCall.tool}.${toolCall.action}]\n${resultSummary}`;
         };
 
-        if (hasSequentialUi || toolCalls.length === 1) {
-          for (const tc of toolCalls) {
+        const runSingleTool = async (toolCall, index) => {
+          const taskId = planTaskIds[index];
+          liveSubAgentStore.updatePlanTask(taskId, 'running', 'Action is running', planRunId);
+          const blockCountBefore = assistantMessage.blocks.length;
+          try {
+            const result = await executeToolCall(toolCall);
+            const actionBlocks = assistantMessage.blocks
+              .slice(blockCountBefore)
+              .filter((block) => block.type === 'tool');
+            const failed = actionBlocks.some((block) =>
+              ['failed', 'error', 'stopped'].includes(block.status)
+            );
+            liveSubAgentStore.updatePlanTask(
+              taskId,
+              failed ? 'blocked' : 'completed',
+              failed ? 'Action failed; see the chat trace for details' : 'Finished successfully',
+              planRunId
+            );
+            return result;
+          } catch (error) {
+            liveSubAgentStore.updatePlanTask(taskId, 'blocked', 'Action failed; see the chat trace for details', planRunId);
+            throw error;
+          }
+        };
+
+        if (repeatedToolBatch) {
+          toolResultSummaries.push(
+            `Loop guard: this exact tool-call batch was already run and has now repeated ${repeatedToolBatchCount} time(s). It was not run again. Choose a different action based on the results already in the conversation, or state the specific blocker. Do not claim completion unless the results confirm it.`
+          );
+        } else if (
+          hasSequentialUi ||
+          toolCalls.length === 1 ||
+          toolCalls.some((call) => call.tool === 'skillTool' && call.action === 'discoverTools')
+        ) {
+          for (const [index, tc] of toolCalls.entries()) {
             if (abortController.signal.aborted) break;
-            toolResultSummaries.push(await runSingleTool(tc));
+            toolResultSummaries.push(await runSingleTool(tc, index));
           }
         } else {
-          const results = await Promise.all(toolCalls.map((tc) => runSingleTool(tc)));
+          const results = await Promise.all(toolCalls.map((tc, index) => runSingleTool(tc, index)));
           toolResultSummaries.push(...results);
         }
+
+        const planTaskSnapshot = liveSubAgentStore.getSnapshot().planTasks;
+        const currentBatchTasks = planTaskIds
+          .map((id) => planTaskSnapshot.find((task) => task.id === id))
+          .filter(Boolean);
+        previousBatchHadBlockedActions = currentBatchTasks.some((task) => task.status === 'blocked');
+        if (!previousBatchHadBlockedActions) blockedActionRetries = 0;
+        const taskStatusLines = currentBatchTasks.map((task) => `- ${task.title}: ${task.status}`);
+        const hasUnfinishedActions = currentBatchTasks.some((task) =>
+          ['pending', 'queued', 'running', 'blocked', 'cancelled'].includes(task.status)
+        );
+        toolResultSummaries.push([
+          'Execution checklist status (authoritative):',
+          ...taskStatusLines,
+          hasUnfinishedActions
+            ? 'At least one action is unfinished or blocked. Do not stop or claim success: continue with a different recovery or verification action. If no safe or available recovery remains, explain the specific blocker.'
+            : 'These actions completed; verify the user-requested outcome itself before giving the final answer.'
+        ].join('\n'));
 
         if (mutatedFiles && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('workspace:refresh-project'));
@@ -1343,26 +1682,44 @@ class ChatService {
           role: 'user',
           content: toolResultSummaries.join('\n\n')
         });
-        compactLoopMessages(loopMessages, protectedPrefixCount);
+        appendSteeringInstructions();
+        compactLoopMessages(loopMessages, protectedPrefixCount, loopCharBudget);
+
+        if (repeatedToolBatchCount >= 2) {
+          loopMessages.push({
+            role: 'user',
+            content: 'The same tool-call batch repeated without progress. Do not call tools again. Give a concise, accurate outcome, and name the specific blocker if the task is incomplete. Do not claim success unless the tool results confirm it.'
+          });
+          turn = turnLimit - 2;
+        }
       }
 
-      this.activeAbortController = null;
+      runContext.acceptingSteering = false;
+      if (this.activeRun === runContext) this.activeRun = null;
+      if (this.activeAbortController === abortController) this.activeAbortController = null;
       assistantMessage.isExecuting = false;
       assistantMessage.questionRequest = null;
       if (!assistantMessage.content) {
         const fallback =
           assistantMessage.executionSteps.length > 0
-            ? `Task stopped before a final response was returned. Executed steps:\n${assistantMessage.executionSteps.map((s) => `- ${s}`).join('\n')}`
+            ? `Task stopped before a final response was returned. Executed steps:\n${assistantMessage.executionSteps.map((s) => `- ${formatExecutionStep(s)}`).join('\n')}`
             : '(No response returned by model)';
         assistantMessage.content = fallback;
         assistantMessage.blocks.push({ type: 'text', text: fallback });
       }
-      liveSubAgentStore.finishTask('completed', assistantMessage.content.slice(0, 240));
+      const taskFinishStatus = assistantMessage.content.startsWith('Task may be incomplete:')
+        ? 'error'
+        : abortController.signal.aborted
+          ? 'stopped'
+          : 'completed';
+      liveSubAgentStore.finishTask(taskFinishStatus, assistantMessage.content.slice(0, 240), planRunId);
       if (!conv._customTitled && conv.messages.filter((m) => m.role === 'user').length === 1) {
         this.autoTitleConversation(conv, content, target, onUpdate);
       }
     } catch (err) {
-      this.activeAbortController = null;
+      runContext.acceptingSteering = false;
+      if (this.activeRun === runContext) this.activeRun = null;
+      if (this.activeAbortController === abortController) this.activeAbortController = null;
       assistantMessage.isExecuting = false;
       assistantMessage.questionRequest = null;
       for (const b of assistantMessage.blocks) {
@@ -1374,7 +1731,7 @@ class ChatService {
         }
       }
       assistantMessage.questionRequest = null;
-      liveSubAgentStore.finishTask(err?.name === 'AbortError' ? 'stopped' : 'error', err?.message || '');
+      liveSubAgentStore.finishTask(err?.name === 'AbortError' ? 'stopped' : 'error', err?.message || '', planRunId);
       if (err?.name === 'AbortError') {
         if (!assistantMessage.content) {
           const stoppedMsg = '*Generation stopped by user.*';
@@ -1386,7 +1743,7 @@ class ChatService {
         assistantMessage.diagnostic = createDiagnostic(err, { hasProvider: true });
         const stepsSummary =
           assistantMessage.executionSteps.length > 0
-            ? `\n\nExecuted steps:\n${assistantMessage.executionSteps.map((s) => `- ${s}`).join('\n')}`
+            ? `\n\nExecuted steps:\n${assistantMessage.executionSteps.map((s) => `- ${formatExecutionStep(s)}`).join('\n')}`
             : '';
         assistantMessage.content = `**${assistantMessage.diagnostic.title}**\n\n${assistantMessage.diagnostic.message}${stepsSummary}\n\n> ${assistantMessage.diagnostic.suggestion}`;
         assistantMessage.blocks.push({ type: 'text', text: assistantMessage.content });

@@ -23,6 +23,10 @@ export function OrchestrationView() {
   const selectedConceptState = hasLiveNodes
     ? { status: selectedConceptNode.status || 'idle', output: selectedConceptNode.output || '' }
     : { status: 'idle', output: '' };
+  const planTasks = liveSnapshot.planTasks || [];
+  const activePlanTaskCount = planTasks.filter((task) =>
+    ['pending', 'queued', 'running'].includes(task.status)
+  ).length;
 
   return (
     <div className="orchestration" id="orchestration-view">
@@ -32,11 +36,13 @@ export function OrchestrationView() {
             <div className="surface-panel__title-wrap">
               <GitBranch size={16} style={{ color: 'var(--accent-color, var(--accent-cyan))' }} />
               <div>
-                <h2 className="surface-panel__title">Live Sub-Agent Concept Map</h2>
+                <h2 className="surface-panel__title">Live Task &amp; Sub-Agent Orchestration</h2>
                 <p className="surface-panel__subtitle">
                   {hasLiveNodes
                     ? `Active Mission: ${liveSnapshot.taskTitle}`
-                    : 'Waiting for the main LLM to deploy sub-agents in real time'}
+                    : planTasks.length > 0
+                      ? 'Main-agent actions and their completion state'
+                      : 'Waiting for the main LLM to deploy sub-agents in real time'}
                 </p>
               </div>
             </div>
@@ -44,6 +50,26 @@ export function OrchestrationView() {
           </div>
 
           <div className="surface-panel__body">
+            {planTasks.length > 0 && (
+              <section className="task-plan" aria-label="Task execution plan" aria-live="polite">
+                <div className="task-plan__header">
+                  <h3>Task execution plan</h3>
+                  <span>{activePlanTaskCount} active · {planTasks.length} total</span>
+                </div>
+                <ol className="task-plan__list">
+                  {planTasks.map((task) => (
+                    <li className="task-plan__item" key={task.id}>
+                      <div className="task-plan__description">
+                        <strong title={task.title}>{task.title}</strong>
+                        <span>{task.detail}</span>
+                      </div>
+                      <StatusBadge status={task.status} />
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+
             <ConceptMapGraph
               dynamicNodes={hasLiveNodes ? liveSnapshot.nodes : []}
               dynamicEdges={hasLiveNodes ? liveSnapshot.edges : []}

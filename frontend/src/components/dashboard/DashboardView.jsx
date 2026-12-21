@@ -29,6 +29,7 @@ import { AVAILABLE_MODELS, MODEL_UNAVAILABLE } from '../../constants/models';
 import { BUILTIN_TOOLS } from '../../constants/tools';
 import { pluginService } from '../../services/pluginService';
 import { formatClockTime } from '../../utils/formatDate';
+import { formatExecutionStep } from '../../utils/displayFormatters.js';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
 
@@ -36,7 +37,7 @@ import { Button } from '../common/Button';
  * Strip leading decorative emojis from backend/service trace lines so UI stays icon-consistent.
  */
 function cleanTraceText(text = '') {
-  return String(text).replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\s]+/u, '').trim();
+  return formatExecutionStep(text).replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\s]+/u, '').trim();
 }
 
 export function DashboardView() {

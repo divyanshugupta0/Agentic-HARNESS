@@ -9,7 +9,8 @@
     "build": "node scripts/build.js",
     "package": "electron-builder",
     "test:security": "node scripts/test-security.js",
-    "test:tools": "node scripts/test-tools.js"
+    "test:tools": "node scripts/test-tools.js",
+    "test:shell-stream": "node --test scripts/shellToolStreaming.test.js"
   },
   "devDependencies": {
     "electron": "^45.2.0",

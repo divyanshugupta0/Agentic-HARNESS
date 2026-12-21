@@ -63,6 +63,26 @@ export function renderTabNavMarkup() {
             type="button"
             role="tab"
             aria-selected="false"
+            data-tab="tab-skills"
+            data-title="Skills Publisher"
+            data-accent="violet"
+            title="Skills Publisher"
+            id="tabBtnSkills"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              <path d="M8 7h8M8 11h8" />
+            </svg>
+            <span class="tab-label">Skills Publisher</span>
+            <span class="tab-badge" id="skillsCountBadge">0</span>
+          </button>
+
+          <button
+            class="tab-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
             data-tab="tab-history"
             data-title="Release Registry"
             data-accent="violet"

@@ -104,7 +104,7 @@ export const PROVIDER_TEMPLATES = [
     keyPlaceholder: 'gsk_...',
     defaultBaseURL: 'https://api.groq.com/openai/v1',
     models: [
-      { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B (Groq)', context: '128k', tag: 'Ultra Fast' }
+      { id: 'openai/gpt-oss-120b', name: 'OpenAI GPT-OSS 120B (Groq)', context: '131k', tag: 'Reasoning & Tools' }
     ]
   },
   {
@@ -317,9 +317,9 @@ class ProviderService {
     const displayName = (name || template.name).trim();
     const existingIndex = id
       ? providers.findIndex((p) => p.id === id)
-      : type === 'custom'
-      ? providers.findIndex((p) => p.type === 'custom' && p.name.toLowerCase() === displayName.toLowerCase())
-      : providers.findIndex((p) => p.type === type);
+      : providers.findIndex((p) =>
+        p.type === type && String(p.name || '').trim().toLowerCase() === displayName.toLowerCase()
+      );
 
     const parsedCustomIds = String(customModels || '')
       .split(',')
@@ -348,7 +348,9 @@ class ProviderService {
       resolvedModels = [...customModelEntries, ...templateModels.filter((m) => !seen.has(m.id))];
     }
 
-    const providerId = existingIndex >= 0 ? providers[existingIndex].id : `prov_${Date.now()}`;
+    const providerId = existingIndex >= 0
+      ? providers[existingIndex].id
+      : `prov_${globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`}`;
     const trimmedKey = apiKey.trim();
     this.setApiKey(providerId, trimmedKey);
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, HelpCircle, Eye, EyeOff, Send, X } from 'lucide-react';
 import { chatService } from '../../services/chatService';
+import { formatDisplayValue } from '../../utils/displayFormatters.js';
 
 function formatAnswerValue(q, val) {
   if (q?.type === 'password') {
@@ -9,14 +10,14 @@ function formatAnswerValue(q, val) {
   if (Array.isArray(val)) {
     if (val.length === 0) return '—';
     return val
-      .map((item) => q?.options?.find((o) => o.value === item)?.label || item)
+      .map((item) => q?.options?.find((o) => o.value === item)?.label || formatDisplayValue(item))
       .join(', ');
   }
-  if (val === undefined || val === null || String(val).trim() === '') {
+  if (val === undefined || val === null || formatDisplayValue(val).trim() === '') {
     return '—';
   }
   const matched = q?.options?.find((o) => o.value === val);
-  return matched ? matched.label : String(val);
+  return matched ? matched.label : formatDisplayValue(val);
 }
 
 export function QuestionPromptCard({ questionRequest }) {

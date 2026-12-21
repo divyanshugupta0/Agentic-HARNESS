@@ -213,8 +213,7 @@ class ApiService {
    */
   on(channel, callback) {
     if (this.isElectron && window.api?.onMessage) {
-      window.api.onMessage(channel, callback);
-      return () => {};
+      return window.api.onMessage(channel, callback);
     }
 
     // In browser mode, we will allow mock events to dispatch

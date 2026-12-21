@@ -141,17 +141,40 @@ export function ChatWorkspace() {
           </button>
         )}
 
-        {/* Antigravity-style Sub-Agent Deployment Bar (only visible when sub-agents are deployed) */}
+        {/* Live task and sub-agent status above the prompt composer */}
         {(() => {
           const deployedAgents = (subAgentSnap.nodes || []).filter((n) => String(n.id).startsWith('sub-'));
-          if (deployedAgents.length === 0) return null;
+          const planTasks = subAgentSnap.planTasks || [];
+          if (deployedAgents.length === 0 && planTasks.length === 0) return null;
+          const activeTaskCount = planTasks.filter((task) =>
+            ['pending', 'queued', 'running'].includes(task.status)
+          ).length;
           return (
             <div className="subagent-dock-bar" id="subagent-status-bar">
               <div className="subagent-dock-bar__left">
                 <Bot size={13} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
-                <span className="subagent-dock-bar__summary">
-                  <strong>{deployedAgents.length}</strong> Sub-Agent{deployedAgents.length === 1 ? '' : 's'} Deployed
-                </span>
+                {planTasks.length > 0 && (
+                  <span className="subagent-dock-bar__summary">
+                    <strong>{activeTaskCount}</strong> active / <strong>{planTasks.length}</strong> task
+                    {planTasks.length === 1 ? '' : 's'}
+                  </span>
+                )}
+                {deployedAgents.length > 0 && (
+                  <span className="subagent-dock-bar__summary">
+                    <strong>{deployedAgents.length}</strong> Sub-Agent{deployedAgents.length === 1 ? '' : 's'} Deployed
+                  </span>
+                )}
+                {planTasks.slice(-4).map((task) => (
+                  <span
+                    key={task.id}
+                    className={`subagent-dock-chip subagent-dock-chip--${task.status}`}
+                    title={`${task.title}: ${task.status} — ${task.detail}`}
+                  >
+                    <span className={`concept-map-node__dot concept-map-node__dot--${task.status}`} />
+                    <span className="subagent-dock-chip__label">{task.title}</span>
+                    <span className="subagent-dock-chip__status">{task.status}</span>
+                  </span>
+                ))}
                 {deployedAgents.slice(0, 4).map((ag) => (
                   <span
                     key={ag.id}
@@ -167,15 +190,17 @@ export function ChatWorkspace() {
                 )}
               </div>
 
-              <button
-                type="button"
-                className="subagent-dock-bar__map-btn"
-                onClick={() => setCurrentTab(TABS.ORCHESTRATION)}
-                title="Open Live Sub-Agent Concept Map"
-              >
-                <GitBranch size={12} />
-                <span>Concept Map</span>
-              </button>
+              {(deployedAgents.length > 0 || planTasks.length > 0) && (
+                <button
+                  type="button"
+                  className="subagent-dock-bar__map-btn"
+                  onClick={() => setCurrentTab(TABS.ORCHESTRATION)}
+                  title="Open task flow and live sub-agent map"
+                >
+                  <GitBranch size={12} />
+                  <span>Task Flow</span>
+                </button>
+              )}
             </div>
           );
         })()}

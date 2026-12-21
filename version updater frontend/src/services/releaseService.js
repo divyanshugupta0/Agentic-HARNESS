@@ -1,19 +1,9 @@
-import { get, getDatabase, ref, update } from '@firebase/database';
+import { get, ref, update } from '@firebase/database';
 import { canonicalKey, canonicalVersion, compareSemver, isValidSemver } from '../utils/semver.js';
-import { authService, firebaseApp } from './firebase.js';
+import { getUpdaterDatabase, requireUpdaterAdmin } from './updaterAdmin.js';
 
 const DATABASE_URL = (import.meta.env.VITE_FIREBASE_DATABASE_URL || '').replace(/\/+$/, '');
 const FEED = DATABASE_URL ? `${DATABASE_URL}/updater/active.json` : '';
-
-function getDatabaseInstance() {
-  if (!firebaseApp) {
-    throw new Error('Firebase is not configured. Set the VITE_FIREBASE_* values and rebuild the portal.');
-  }
-  if (!DATABASE_URL) {
-    throw new Error('Realtime Database is not configured. Set VITE_FIREBASE_DATABASE_URL in the build environment and rebuild the portal.');
-  }
-  return getDatabase(firebaseApp, DATABASE_URL);
-}
 
 function versionKey(version) {
   return canonicalKey(version).toLowerCase();
@@ -24,34 +14,6 @@ function safeReleaseKey(key) {
     throw new Error('Invalid release key.');
   }
   return key;
-}
-
-function authError(error) {
-  if (/PERMISSION_DENIED|permission denied/i.test(`${error?.code || ''} ${error?.message || ''}`)) {
-    const denied = new Error(
-      'Realtime Database denied access. Check database.rules.json and add your Firebase Auth UID as true under updaterAdmins in Realtime Database.'
-    );
-    denied.status = 403;
-    return denied;
-  }
-  return error;
-}
-
-async function requireAdmin(database) {
-  try {
-    const uid = await authService.getCurrentUserId();
-    const adminSnapshot = await get(ref(database, `updaterAdmins/${uid}`));
-    if (adminSnapshot.val() !== true) {
-      const error = new Error(
-        `This Firebase account is not authorized to manage releases. Add updaterAdmins/${uid} = true in Realtime Database.`
-      );
-      error.status = 403;
-      throw error;
-    }
-    return uid;
-  } catch (error) {
-    throw authError(error);
-  }
 }
 
 function normalizeRelease(payload) {
@@ -122,14 +84,14 @@ export const releaseService = {
   },
 
   async fetchState() {
-    const database = getDatabaseInstance();
-    await requireAdmin(database);
+    const database = getUpdaterDatabase();
+    await requireUpdaterAdmin(database);
     return readState(database);
   },
 
   async publishRelease(payload) {
-    const database = getDatabaseInstance();
-    const uid = await requireAdmin(database);
+    const database = getUpdaterDatabase();
+    const uid = await requireUpdaterAdmin(database);
     const release = {
       ...normalizeRelease(payload),
       publishedAt: Date.now(),
@@ -150,8 +112,8 @@ export const releaseService = {
   },
 
   async promoteRelease(key) {
-    const database = getDatabaseInstance();
-    await requireAdmin(database);
+    const database = getUpdaterDatabase();
+    await requireUpdaterAdmin(database);
     const safeKey = safeReleaseKey(key);
     const state = await readState(database);
     const release = state.history[safeKey];
@@ -165,8 +127,8 @@ export const releaseService = {
   },
 
   async deleteHistoryEntry(key) {
-    const database = getDatabaseInstance();
-    await requireAdmin(database);
+    const database = getUpdaterDatabase();
+    await requireUpdaterAdmin(database);
     const safeKey = safeReleaseKey(key);
     const state = await readState(database);
     if (!state.history[safeKey]) throw new Error('Release was not found.');
@@ -179,8 +141,8 @@ export const releaseService = {
   },
 
   async clearHistory() {
-    const database = getDatabaseInstance();
-    await requireAdmin(database);
+    const database = getUpdaterDatabase();
+    await requireUpdaterAdmin(database);
     const state = await readState(database);
     const activeKey = state.activeRelease ? versionKey(state.activeRelease.version) : null;
     const updates = Object.keys(state.history)
@@ -194,8 +156,8 @@ export const releaseService = {
   },
 
   async simulateUpdate(installedVersion, remoteVersion) {
-    const database = getDatabaseInstance();
-    await requireAdmin(database);
+    const database = getUpdaterDatabase();
+    await requireUpdaterAdmin(database);
     const { activeRelease } = await readState(database);
     if (!activeRelease) return { outcome: 'no-release', updateAvailable: false, activeRelease: null };
 

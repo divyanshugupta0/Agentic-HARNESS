@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenAnchor — Multi-Agent Parallel Playground</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: rgba(15, 23, 42, 0.78);
+      --border: rgba(148, 163, 184, 0.18);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --blue: #38bdf8;
+      --violet: #a78bfa;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(60% 50% at 10% 0%, rgba(56, 189, 248, 0.14), transparent 60%),
+        radial-gradient(50% 50% at 90% 100%, rgba(167, 139, 250, 0.14), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      backdrop-filter: blur(12px);
+      margin-bottom: 18px;
+    }
+    .brand h1 {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand p {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .btn {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.11); transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      color: #06121e;
+      border: none;
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 1080px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      backdrop-filter: blur(10px);
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .card-title { font-size: 14px; font-weight: 700; }
+    .pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .pill-blue { background: rgba(56, 189, 248, 0.16); color: var(--blue); }
+    .pill-violet { background: rgba(167, 139, 250, 0.16); color: var(--violet); }
+    .pill-emerald { background: rgba(52, 211, 153, 0.16); color: var(--emerald); }
+
+    label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    input[type="text"], input[type="email"], input[type="number"], select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(7, 11, 20, 0.78);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+    }
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      padding: 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      text-align: left;
+    }
+    th { color: var(--muted); font-size: 11px; font-weight: 600; }
+    .total-box {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(167, 139, 250, 0.1);
+      border: 1px solid rgba(167, 139, 250, 0.28);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .log-box {
+      flex: 1;
+      min-height: 120px;
+      max-height: 190px;
+      overflow-y: auto;
+      background: rgba(7, 11, 20, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      color: #cbd5e1;
+    }
+    .log-line { margin-bottom: 3px; }
+    .log-line span { color: var(--emerald); }
+
+    /* Simulated Presentation Cursors */
+    .demo-cursor {
+      position: fixed;
+      left: 0; top: 0;
+      z-index: 9999;
+      pointer-events: none;
+      opacity: 0;
+      transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    }
+    .demo-cursor.visible { opacity: 1; }
+    .demo-cursor-tag {
+      position: relative;
+      left: 16px;
+      top: -6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      white-space: nowrap;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>OpenAnchor — Multi-Agent Parallel Playground</h1>
+      <p>3 independent zones on one page for parallel sub-agent execution &amp; live multi-cursor showcase</p>
+    </div>
+    <div class="controls">
+      <button id="sim-btn" class="btn btn-primary">Run Multi-Cursor Demo</button>
+      <button id="copy-prompt-btn" class="btn">Copy Sub-Agent Prompt</button>
+      <button id="reset-btn" class="btn">Reset All</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- Zone 1: Form -->
+    <section class="card" aria-label="Zone 1: Customer Intake">
+      <div class="card-header">
+        <span class="card-title">1. Customer Intake Form</span>
+        <span class="pill pill-blue">Agent 1 · Form</span>
+      </div>
+      <div>
+        <label for="f-name">Full Name</label>
+        <input id="f-name" type="text" placeholder="e.g. Aarav Sharma" />
+      </div>
+      <div>
+        <label for="f-email">Work Email</label>
+        <input id="f-email" type="email" placeholder="e.g. aarav@acme.dev" />
+      </div>
+      <div class="row-2">
+        <div>
+          <label for="f-company">Company</label>
+          <input id="f-company" type="text" placeholder="Acme Labs" />
+        </div>
+        <div>
+          <label for="f-plan">Plan</label>
+          <select id="f-plan">
+            <option value="">Select plan...</option>
+            <option value="Starter">Starter</option>
+            <option value="Pro">Pro</option>
+            <option value="Enterprise">Enterprise</option>
+          </select>
+        </div>
+      </div>
+      <label class="check-row">
+        <input id="f-terms" type="checkbox" />
+        Approve enterprise onboarding terms
+      </label>
+      <button id="f-submit" class="btn btn-primary" type="button">Submit Intake</button>
+    </section>
+
+    <!-- Zone 2: Budget Sheet -->
+    <section class="card" aria-label="Zone 2: Live Budget Sheet">
+      <div class="card-header">
+        <span class="card-title">2. Live Budget Sheet</span>
+        <span class="pill pill-violet">Agent 2 · Sheet</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Item</th><th>Qty</th><th>Price ($)</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><input id="s-item-1" type="text" placeholder="GPU Node" /></td>
+            <td><input id="s-qty-1" type="number" min="0" value="0" /></td>
+            <td><input id="s-price-1" type="number" min="0" value="0" /></td>
+          </tr>
+          <tr>
+            <td><input id="s-item-2" type="text" placeholder="Storage TB" /></td>
+            <td><input id="s-qty-2" type="number" min="0" value="0" /></td>
+            <td><input id="s-price-2" type="number" min="0" value="0" /></td>
+          </tr>
+          <tr>
+            <td><input id="s-item-3" type="text" placeholder="Support" /></td>
+            <td><input id="s-qty-3" type="number" min="0" value="0" /></td>
+            <td><input id="s-price-3" type="number" min="0" value="0" /></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="total-box">
+        <span>Calculated Total</span>
+        <span id="s-total">$0.00</span>
+      </div>
+      <div class="row-2">
+        <button id="s-calc" class="btn" type="button">Recalculate</button>
+        <button id="s-discount" class="btn" type="button">Apply 10% Off</button>
+      </div>
+    </section>
+
+    <!-- Zone 3: Release Notes & Live Log -->
+    <section class="card" aria-label="Zone 3: Release Notes">
+      <div class="card-header">
+        <span class="card-title">3. Release Notes &amp; Activity</span>
+        <span class="pill pill-emerald">Agent 3 · Notes</span>
+      </div>
+      <div class="row-2">
+        <div>
+          <label for="n-title">Release Title</label>
+          <input id="n-title" type="text" placeholder="v2.4 Multi-Agent" />
+        </div>
+        <div>
+          <label for="n-priority">Priority</label>
+          <select id="n-priority">
+            <option value="Normal">Normal</option>
+            <option value="High">High</option>
+            <option value="Critical">Critical</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label for="n-body">Summary</label>
+        <textarea id="n-body" rows="3" placeholder="Describe what was shipped..."></textarea>
+      </div>
+      <button id="n-publish" class="btn" type="button">Publish Note</button>
+      <div id="activity-log" class="log-box" aria-live="polite">
+        <div class="log-line"><span>[READY]</span> Playground initialized. Waiting for agents...</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Simulated cursors for presentation demo -->
+  <div id="cur-1" class="demo-cursor">
+    <svg width="26" height="32" viewBox="0 0 30 36"><path d="M2 1.5 2.4 27l6.4-6.1 5.1 11.3 5.2-2.4-5.1-11.1 9.4-.3L2 1.5Z" fill="#f8fbff" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round"/></svg>
+    <div class="demo-cursor-tag" style="background:#0284c7;">Agent 1 · Form</div>
+  </div>
+  <div id="cur-2" class="demo-cursor">
+    <svg width="26" height="32" viewBox="0 0 30 36"><path d="M2 1.5 2.4 27l6.4-6.1 5.1 11.3 5.2-2.4-5.1-11.1 9.4-.3L2 1.5Z" fill="#f8fbff" stroke="#a78bfa" stroke-width="2.2" stroke-linejoin="round"/></svg>
+    <div class="demo-cursor-tag" style="background:#7c3aed;">Agent 2 · Sheet</div>
+  </div>
+  <div id="cur-3" class="demo-cursor">
+    <svg width="26" height="32" viewBox="0 0 30 36"><path d="M2 1.5 2.4 27l6.4-6.1 5.1 11.3 5.2-2.4-5.1-11.1 9.4-.3L2 1.5Z" fill="#f8fbff" stroke="#34d399" stroke-width="2.2" stroke-linejoin="round"/></svg>
+    <div class="demo-cursor-tag" style="background:#059669;">Agent 3 · Notes</div>
+  </div>
+
+  <script>
+    const logBox = document.getElementById('activity-log');
+    let discountMultiplier = 1;
+
+    function addLog(tag, msg) {
+      const row = document.createElement('div');
+      row.className = 'log-line';
+      row.innerHTML = `<span>[${tag}]</span> ${msg}`;
+      logBox.appendChild(row);
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function recalcTotal() {
+      let sum = 0;
+      for (let i = 1; i <= 3; i++) {
+        const q = Number(document.getElementById(`s-qty-${i}`).value) || 0;
+        const p = Number(document.getElementById(`s-price-${i}`).value) || 0;
+        sum += q * p;
+      }
+      const finalVal = sum * discountMultiplier;
+      document.getElementById('s-total').textContent = `$${finalVal.toFixed(2)}`;
+      return finalVal;
+    }
+
+    ['s-qty-1','s-price-1','s-qty-2','s-price-2','s-qty-3','s-price-3'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', recalcTotal);
+    });
+
+    document.getElementById('f-submit').addEventListener('click', () => {
+      const name = document.getElementById('f-name').value || 'Unknown';
+      const plan = document.getElementById('f-plan').value || 'None';
+      addLog('FORM', `Submitted intake for ${name} (${plan})`);
+    });
+
+    document.getElementById('s-calc').addEventListener('click', () => {
+      const total = recalcTotal();
+      addLog('SHEET', `Recalculated total: $${total.toFixed(2)}`);
+    });
+
+    document.getElementById('s-discount').addEventListener('click', () => {
+      discountMultiplier = 0.9;
+      const total = recalcTotal();
+      addLog('SHEET', `Applied 10% discount → $${total.toFixed(2)}`);
+    });
+
+    document.getElementById('n-publish').addEventListener('click', () => {
+      const title = document.getElementById('n-title').value || 'Untitled';
+      const prio = document.getElementById('n-priority').value;
+      addLog('NOTES', `Published "${title}" [Priority: ${prio}]`);
+    });
+
+    document.getElementById('reset-btn').addEventListener('click', () => {
+      ['f-name','f-email','f-company','s-item-1','s-item-2','s-item-3','n-title','n-body'].forEach((id) => {
+        document.getElementById(id).value = '';
+      });
+      ['s-qty-1','s-price-1','s-qty-2','s-price-2','s-qty-3','s-price-3'].forEach((id) => {
+        document.getElementById(id).value = '0';
+      });
+      document.getElementById('f-plan').value = '';
+      document.getElementById('f-terms').checked = false;
+      document.getElementById('n-priority').value = 'Normal';
+      discountMultiplier = 1;
+      recalcTotal();
+      logBox.innerHTML = '<div class="log-line"><span>[READY]</span> Playground reset. Waiting for agents...</div>';
+      ['cur-1','cur-2','cur-3'].forEach((id) => document.getElementById(id).classList.remove('visible'));
+    });
+
+    document.getElementById('copy-prompt-btn').addEventListener('click', async () => {
+      const prompt = 'On the open "OpenAnchor — Multi-Agent Parallel Playground" window, spawn 3 sub-agents in parallel using ghost tools: Agent 1 fills the Customer Intake Form (Name, Email, Company, Plan, Terms, Submit), Agent 2 fills the 3 rows of the Live Budget Sheet and clicks Recalculate, and Agent 3 fills the Release Title, Summary, Priority, and clicks Publish Note.';
+      try {
+        await navigator.clipboard.writeText(prompt);
+        addLog('PROMPT', 'Copied multi-agent prompt to clipboard.');
+      } catch (_) {}
+    });
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    function moveDemoCursor(curEl, targetEl) {
+      const r = targetEl.getBoundingClientRect();
+      curEl.classList.add('visible');
+      curEl.style.transform = `translate(${Math.round(r.left + r.width * 0.45)}px, ${Math.round(r.top + r.height * 0.5)}px)`;
+    }
+
+    document.getElementById('sim-btn').addEventListener('click', async () => {
+      document.getElementById('reset-btn').click();
+      const c1 = document.getElementById('cur-1');
+      const c2 = document.getElementById('cur-2');
+      const c3 = document.getElementById('cur-3');
+
+      const runAgent1 = async () => {
+        const steps = [
+          ['f-name', 'Aarav Sharma'],
+          ['f-email', 'aarav@openanchor.ai'],
+          ['f-company', 'OpenAnchor Labs']
+        ];
+        for (const [id, val] of steps) {
+          const el = document.getElementById(id);
+          moveDemoCursor(c1, el);
+          await sleep(600);
+          el.value = val;
+        }
+        const plan = document.getElementById('f-plan');
+        moveDemoCursor(c1, plan);
+        await sleep(550);
+        plan.value = 'Enterprise';
+        const terms = document.getElementById('f-terms');
+        moveDemoCursor(c1, terms);
+        await sleep(450);
+        terms.checked = true;
+        const btn = document.getElementById('f-submit');
+        moveDemoCursor(c1, btn);
+        await sleep(500);
+        btn.click();
+      };
+
+      const runAgent2 = async () => {
+        const rows = [
+          ['s-item-1', 'GPU Node', 's-qty-1', '2', 's-price-1', '450'],
+          ['s-item-2', 'NVMe Cache', 's-qty-2', '4', 's-price-2', '80'],
+          ['s-item-3', 'Support SLA', 's-qty-3', '1', 's-price-3', '250']
+        ];
+        for (const [iId, iVal, qId, qVal, pId, pVal] of rows) {
+          for (const [id, val] of [[iId, iVal], [qId, qVal], [pId, pVal]]) {
+            const el = document.getElementById(id);
+            moveDemoCursor(c2, el);
+            await sleep(360);
+            el.value = val;
+            recalcTotal();
+          }
+        }
+        const disc = document.getElementById('s-discount');
+        moveDemoCursor(c2, disc);
+        await sleep(550);
+        disc.click();
+      };
+
+      const runAgent3 = async () => {
+        const t = document.getElementById('n-title');
+        moveDemoCursor(c3, t);
+        await sleep(650);
+        t.value = 'v2.4 Parallel Cursors';
+        const pr = document.getElementById('n-priority');
+        moveDemoCursor(c3, pr);
+        await sleep(550);
+        pr.value = 'High';
+        const b = document.getElementById('n-body');
+        moveDemoCursor(c3, b);
+        await sleep(650);
+        b.value = 'Multiple sub-agents executing simultaneously on the same page with independent cursors.';
+        const pub = document.getElementById('n-publish');
+        moveDemoCursor(c3, pub);
+        await sleep(600);
+        pub.click();
+      };
+
+      await Promise.all([runAgent1(), runAgent2(), runAgent3()]);
+      await sleep(1600);
+      [c1, c2, c3].forEach((c) => c.classList.remove('visible'));
+    });
+  </script>
+</body>
+</html>
+

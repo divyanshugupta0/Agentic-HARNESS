@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -24,6 +24,7 @@ import { MarkdownContent } from './MarkdownContent';
 import { QuestionPromptCard } from './QuestionPromptCard';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useChat } from '../../hooks/useChat';
+import { formatExecutionStep } from '../../utils/displayFormatters.js';
 
 function stripLeadingEmoji(text = '') {
   return String(text)
@@ -65,8 +66,12 @@ function ThinkingBadge({ text, isStreaming }) {
 }
 
 function ToolCallBlock({ block, undoAvailable, undoingId, onUndo, undoError }) {
-  const [isResultOpen, setIsResultOpen] = useState(false);
+  const [isResultOpen, setIsResultOpen] = useState(Boolean(block.isStreaming));
   const hasResult = Boolean(block.result);
+
+  useEffect(() => {
+    if (block.isStreaming || block.hasStreamedOutput) setIsResultOpen(true);
+  }, [block.isStreaming, block.hasStreamedOutput]);
 
   return (
     <div className="chat-message__tool-row">
@@ -226,6 +231,11 @@ export function ChatMessage({ message }) {
           )}
           {message.content && (
             <div className="chat-message__bubble">
+              {message.isSteering && (
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                  Steering the active run
+                </div>
+              )}
               <MarkdownContent content={message.content} />
             </div>
           )}
@@ -362,7 +372,7 @@ export function ChatMessage({ message }) {
             {isTraceOpen && (
               <div className="chat-execution-timeline">
                 {message.executionSteps.map((step, idx) => {
-                  const cleaned = stripLeadingEmoji(step);
+                  const cleaned = stripLeadingEmoji(formatExecutionStep(step));
                   const StepIcon = getStepIcon(cleaned);
                   const isLastRunning = message.isExecuting && idx === message.executionSteps.length - 1;
                   return (

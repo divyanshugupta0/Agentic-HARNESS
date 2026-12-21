@@ -1,39 +1,60 @@
 /**
  * Agentic Harness - MCP Browser Integration Tools
- * Consolidates Model Context Protocol (MCP) browser tool implementations:
- * 1. Browser MCP (https://github.com/nicholasoxford/browsermcp)
- * 2. Chrome DevTools MCP (https://github.com/ChromeDevTools/chrome-devtools-mcp)
- * 3. Playwright MCP (https://github.com/microsoft/playwright-mcp)
+ * Real Chrome DevTools Protocol (CDP) backed implementations for:
+ * 1. Browser MCP (nicholasoxford/browsermcp)
+ * 2. Chrome DevTools MCP (ChromeDevTools/chrome-devtools-mcp)
+ * 3. Playwright MCP (microsoft/playwright-mcp)
  */
 
-const { PlaywrightBrowserSession } = require('./playwrightTool');
+const { CdpBrowserSession } = require('./cdpClient');
 
-const session = new PlaywrightBrowserSession();
+const session = new CdpBrowserSession();
+
+const DEVICE_PRESETS = {
+  'Desktop HD': { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false },
+  'iPhone 15': { width: 393, height: 852, deviceScaleFactor: 3, mobile: true },
+  'Pixel 8': { width: 412, height: 915, deviceScaleFactor: 2.6, mobile: true },
+  'iPad Pro': { width: 1024, height: 1366, deviceScaleFactor: 2, mobile: true }
+};
 
 // --- 1. Browser MCP (nicholasoxford/browsermcp) ---
 const browserMcp = {
   name: 'browser-mcp',
   sourceRepo: 'https://github.com/nicholasoxford/browsermcp',
 
-  async navigate({ url }) {
+  async navigate(arg) {
+    const url = typeof arg === 'string' ? arg : arg?.url;
     return await session.navigate(url);
   },
 
-  async click({ selector }) {
+  async click(arg) {
+    const selector = typeof arg === 'string' ? arg : arg?.selector;
     return await session.click(selector);
   },
 
-  async type({ selector, text }) {
+  async type(arg, textArg) {
+    const selector = typeof arg === 'string' ? arg : arg?.selector;
+    const text = typeof arg === 'string' ? textArg : arg?.text;
     return await session.type(selector, text);
   },
 
-  async screenshot({ path: outputPath }) {
+  async screenshot(arg = {}) {
+    const outputPath = typeof arg === 'string' ? arg : arg?.path;
     return await session.screenshot(outputPath);
   },
 
-  async getDom() {
-    const html = await session.getContent();
-    return { url: session.activeUrl, domLength: html.length, preview: html.slice(0, 1000) };
+  async getDom(arg = {}) {
+    return await session.getDom(arg || {});
+  },
+
+  async evaluate(arg) {
+    const script = typeof arg === 'string' ? arg : arg?.script;
+    const value = await session.evaluate(script);
+    return { success: true, value };
+  },
+
+  async close() {
+    return await session.close();
   }
 };
 
@@ -42,39 +63,34 @@ const chromeDevToolsMcp = {
   name: 'chrome-devtools-mcp',
   sourceRepo: 'https://github.com/ChromeDevTools/chrome-devtools-mcp',
 
-  async inspectNetwork() {
-    return {
-      activeUrl: session.activeUrl,
-      requestsRecorded: 1,
-      networkActivity: 'idle',
-      lastResponseStatus: 200
-    };
+  async inspectNetwork(options = {}) {
+    return await session.inspectNetwork(options || {});
   },
 
-  async captureConsoleLogs() {
-    return {
-      activeUrl: session.activeUrl,
-      logs: [{ type: 'info', message: 'Page loaded in Agentic Harness browser engine', timestamp: new Date().toISOString() }]
-    };
+  async captureConsoleLogs(options = {}) {
+    return await session.captureConsoleLogs(options || {});
   },
 
   async inspectPerformance() {
-    return {
-      url: session.activeUrl,
-      metrics: {
-        domContentLoaded: 120,
-        loadTimeMs: 340,
-        domInteractive: 95
-      }
-    };
+    return await session.inspectPerformance();
   },
 
-  async emulateDevice({ device = 'Desktop HD', width = 1920, height = 1080 }) {
-    return {
-      success: true,
-      emulatedDevice: device,
-      viewport: { width, height }
-    };
+  async emulateDevice(arg = {}) {
+    const device = typeof arg === 'string' ? arg : (arg?.device || 'Desktop HD');
+    const preset = DEVICE_PRESETS[device] || {};
+    return await session.emulateDevice({
+      device,
+      width: arg?.width || preset.width || 1280,
+      height: arg?.height || preset.height || 800,
+      deviceScaleFactor: arg?.deviceScaleFactor || preset.deviceScaleFactor || 1,
+      mobile: arg?.mobile !== undefined ? arg.mobile : Boolean(preset.mobile)
+    });
+  },
+
+  async evaluate(arg) {
+    const script = typeof arg === 'string' ? arg : arg?.script;
+    const value = await session.evaluate(script);
+    return { success: true, value };
   }
 };
 
@@ -83,23 +99,29 @@ const playwrightMcp = {
   name: 'playwright-mcp',
   sourceRepo: 'https://github.com/microsoft/playwright-mcp',
 
-  async pageGoto({ url, timeout = 30000 }) {
+  async pageGoto(arg) {
+    const url = typeof arg === 'string' ? arg : arg?.url;
     return await session.navigate(url);
   },
 
-  async pageClick({ selector }) {
+  async pageClick(arg) {
+    const selector = typeof arg === 'string' ? arg : arg?.selector;
     return await session.click(selector);
   },
 
-  async pageFill({ selector, value }) {
+  async pageFill(arg, valArg) {
+    const selector = typeof arg === 'string' ? arg : arg?.selector;
+    const value = typeof arg === 'string' ? valArg : arg?.value;
     return await session.type(selector, value);
   },
 
-  async pageScreenshot({ fullPage = true, path: outPath }) {
+  async pageScreenshot(arg = {}) {
+    const outPath = typeof arg === 'string' ? arg : arg?.path;
     return await session.screenshot(outPath);
   },
 
-  async pageEvaluate({ script }) {
+  async pageEvaluate(arg) {
+    const script = typeof arg === 'string' ? arg : arg?.script;
     return await session.evaluate(script);
   }
 };
@@ -107,6 +129,6 @@ const playwrightMcp = {
 module.exports = {
   browserMcp,
   chromeDevToolsMcp,
-  playwrightMcp
+  playwrightMcp,
+  cdpSession: session
 };
-

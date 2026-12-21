@@ -2,7 +2,7 @@ import { providerService } from './providerService.js';
 import { fileService } from './fileService.js';
 import { chatService } from './chatService.js';
 import { api } from './api.js';
-import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../utils/toolLoop.js';
+import { buildProgressiveToolSystemPrompt, parseToolCalls, processProgressiveToolCall, stripToolCallBlocks } from '../utils/toolLoop.js';
 import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools.js';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -90,13 +90,17 @@ export const WORKFLOW_EDGES = [
  * Reactive live store for dynamically deployed sub-agents during any task.
  * OrchestrationView subscribes to this so the Concept Map updates in real time.
  */
-class LiveSubAgentStore {
+export class LiveSubAgentStore {
   constructor() {
     this.listeners = new Set();
     this.taskTitle = '';
     this.nodes = [];
     this.edges = [];
     this.handoffs = [];
+    this.planTasks = [];
+    this.nextPlanTaskId = 0;
+    this.nextPlanRunId = 0;
+    this.activePlanRunId = 0;
     this.abortControllers = new Map();
     this.isRunning = false;
   }
@@ -121,13 +125,32 @@ class LiveSubAgentStore {
       nodes: [...this.nodes],
       edges: [...this.edges],
       handoffs: [...this.handoffs],
+      planTasks: [...this.planTasks],
       isRunning: this.isRunning
     };
   }
 
+  addPlanTask(task) {
+    const entry = {
+      id: `plan-task-${++this.nextPlanTaskId}`,
+      createdAt: Date.now(),
+      ...task
+    };
+    this.planTasks = [...this.planTasks, entry].slice(-40);
+    return entry;
+  }
+
   startTask(goal) {
+    this.activePlanRunId = ++this.nextPlanRunId;
     this.taskTitle = String(goal || 'Active Task').slice(0, 120);
     this.isRunning = true;
+    this.planTasks = [];
+    this.addPlanTask({
+      kind: 'planning',
+      title: 'Choose the next action',
+      status: 'pending',
+      detail: 'Preparing task context'
+    });
     this.nodes = [
       {
         id: 'coordinator',
@@ -147,6 +170,67 @@ class LiveSubAgentStore {
     });
     this.abortControllers.clear();
     this.notify();
+    return this.activePlanRunId;
+  }
+
+  beginPlanningTurn(runId) {
+    if (runId !== this.activePlanRunId) return false;
+    let task = [...this.planTasks].reverse().find(
+      (entry) => entry.kind === 'planning' && entry.status === 'pending'
+    );
+    if (!task) {
+      task = [...this.planTasks].reverse().find(
+        (entry) => entry.kind === 'planning' && entry.status === 'running'
+      );
+    }
+    if (!task) {
+      task = this.addPlanTask({
+        kind: 'planning',
+        title: 'Choose the next action',
+        status: 'pending',
+        detail: 'Waiting for the previous actions to finish'
+      });
+    }
+    task.status = 'running';
+    task.detail = 'Requesting the next action from the model';
+    task.updatedAt = Date.now();
+    this.notify();
+    return true;
+  }
+
+  enqueuePlanTasks(toolCalls, runId) {
+    if (runId !== this.activePlanRunId) return [];
+    const calls = Array.isArray(toolCalls) ? toolCalls : [];
+    const planningTask = [...this.planTasks].reverse().find(
+      (entry) => entry.kind === 'planning' && entry.status === 'running'
+    );
+    if (planningTask) {
+      planningTask.status = 'completed';
+      planningTask.detail = `Prepared ${calls.length} action${calls.length === 1 ? '' : 's'}`;
+      planningTask.updatedAt = Date.now();
+    }
+
+    const tasks = calls.map((call) =>
+      this.addPlanTask({
+        kind: 'tool',
+        title: `${call.tool}.${call.action}`,
+        status: 'queued',
+        detail: 'Waiting to run'
+      })
+    );
+    this.notify();
+    return tasks.map((task) => task.id);
+  }
+
+  updatePlanTask(id, status, detail, runId) {
+    if (runId !== this.activePlanRunId) return false;
+    const task = this.planTasks.find((entry) => entry.id === id);
+    if (!task) return false;
+    task.status = status;
+    if (detail) task.detail = String(detail).slice(0, 200);
+    task.updatedAt = Date.now();
+    this.notify();
+    return true;
   }
 
   registerController(id, controller) {
@@ -246,14 +330,33 @@ class LiveSubAgentStore {
     this.notify();
   }
 
-  finishTask(status = 'completed', summary = '') {
+  finishTask(status = 'completed', summary = '', runId) {
+    if (runId !== this.activePlanRunId) return false;
     this.isRunning = false;
+    for (const task of this.planTasks) {
+      if (task.status === 'completed' || task.status === 'blocked' || task.status === 'cancelled') continue;
+      if (status === 'stopped') {
+        task.status = 'cancelled';
+        task.detail = 'Cancelled when the task was stopped';
+      } else if (status === 'error') {
+        task.status = 'blocked';
+        task.detail = summary || 'Blocked because the task ended with an error';
+      } else if (task.kind === 'planning') {
+        task.status = 'completed';
+        task.detail = 'Task response prepared';
+      } else {
+        task.status = 'blocked';
+        task.detail = 'Not run before the task finished';
+      }
+      task.updatedAt = Date.now();
+    }
     const coord = this.nodes.find((n) => n.id === 'coordinator');
     if (coord) {
       coord.status = status;
       if (summary) coord.output = summary;
     }
     this.notify();
+    return true;
   }
 }
 
@@ -282,6 +385,29 @@ async function callAgentLlm(target, systemPrompt, userPrompt, signal) {
     throw new Error(data?.error || `Model request failed (HTTP ${res.status})`);
   }
   return String(data.content || '').trim();
+}
+
+let desktopQueueTail = Promise.resolve();
+
+function isDesktopUiSubAgentTask(task, activeTools = []) {
+  const hasDesktopTool = Array.isArray(activeTools) &&
+    activeTools.some((t) => ['windowsOperator', 'robot', 'ghost'].includes(t));
+  if (!hasDesktopTool) return false;
+  return /\b(excel|word|notepad|powerpoint|outlook|teams|whatsapp|spotify|chrome|edge|vscode|desktop|window|app|screen|click|type|mouse|cursor|hotkey|gui|ui|sheet|spreadsheet|document|write in|open)\b/i.test(
+    String(task || '')
+  );
+}
+
+async function withDesktopLock(fn) {
+  let release;
+  const prev = desktopQueueTail;
+  desktopQueueTail = new Promise((resolve) => { release = resolve; });
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
 }
 
 /**
@@ -340,49 +466,70 @@ export async function executeLiveSubAgent({
   });
 
   try {
-    const toolPrompt = buildToolSystemPrompt(
-      getEnabledTools(activeTools).filter((t) => t !== 'subAgent'),
+    const enabledToolIds = getEnabledTools(activeTools).filter((t) => t !== 'subAgent');
+    const toolPrompt = buildProgressiveToolSystemPrompt(
+      enabledToolIds,
       projectRoot,
       task
     );
-    let prompt = `Sub-Agent Role: ${role}\nAssigned Task: ${task}\nExecute needed tools and return a concise, verified result.`;
-    let finalOutput = '';
+    const discoveredTools = new Set();
+    const needsDesktopLock = isDesktopUiSubAgentTask(task, activeTools);
+    const runSubAgentLoop = async () => {
+      let prompt = `Sub-Agent Role: ${role}\nAssigned Task: ${task}\nExecute needed tools and return a concise, verified result.`;
+      let finalOutput = '';
 
-    for (let turn = 0; turn < 4; turn += 1) {
-      if (subController.signal.aborted) break;
-      const raw = await callAgentLlm(
-        target,
-        `${toolPrompt}\nYou are sub-agent "${cleanName}" (${role}, id: ${nodeId}). Focus strictly on your assigned task.`,
-        prompt,
-        subController.signal
-      );
-      const calls = parseToolCalls(raw);
-      if (calls.length === 0) {
-        finalOutput = stripToolCallBlocks(raw) || finalOutput || 'Completed.';
-        break;
-      }
+      for (let turn = 0; turn < 10; turn += 1) {
+        if (subController.signal.aborted) break;
+        const raw = await callAgentLlm(
+          target,
+          `${toolPrompt}\nYou are sub-agent "${cleanName}" (${role}, id: ${nodeId}). Focus strictly on your assigned task. If targeting a desktop app window (e.g. Excel, Notepad), ensure that window is focused (or use ghost background tools targeting its window title) before typing or clicking.`,
+          prompt,
+          subController.signal
+        );
+        const calls = parseToolCalls(raw);
+        const discoveredAtTurnStart = new Set(discoveredTools);
+        if (calls.length === 0) {
+          finalOutput = stripToolCallBlocks(raw) || finalOutput || 'Completed.';
+          break;
+        }
 
-      const results = [];
-      for (const tc of calls) {
-        liveSubAgentStore.upsertNode({
-          id: nodeId,
-          status: 'running',
-          output: `Running ${tc.tool}.${tc.action}...`
-        });
-        const res = await api
-          .send('tool:execute', {
-            ...tc,
-            options: {}
-          })
-          .catch((e) => ({ success: false, error: e.message }));
-        const summary = res?.success
-          ? JSON.stringify(res.result ?? res).slice(0, 1500)
-          : `Error: ${res?.error || 'Tool execution failed'}`;
-        results.push(`[${tc.tool}.${tc.action}] ${summary}`);
+        const results = [];
+        for (const tc of calls) {
+          const toolAccess = processProgressiveToolCall(
+            tc,
+            enabledToolIds,
+            discoveredTools,
+            discoveredAtTurnStart
+          );
+          if (toolAccess.handled) {
+            results.push(toolAccess.result);
+            continue;
+          }
+          liveSubAgentStore.upsertNode({
+            id: nodeId,
+            status: 'running',
+            output: `Running ${tc.tool}.${tc.action}...`
+          });
+          const res = await api
+            .send('tool:execute', {
+              ...tc,
+              options: { agentId: nodeId, agentName: cleanName }
+            })
+            .catch((e) => ({ success: false, error: e.message }));
+          const summary = res?.success
+            ? JSON.stringify(res.result ?? res).slice(0, 1500)
+            : `Error: ${res?.error || 'Tool execution failed'}`;
+          results.push(`[${tc.tool}.${tc.action}] ${summary}`);
+        }
+        finalOutput = results.join('\n');
+        prompt = `Assigned Task: ${task}\nTool results:\n${finalOutput}\nProvide your concise final findings or next tool_call.`;
       }
-      finalOutput = results.join('\n');
-      prompt = `Assigned Task: ${task}\nTool results:\n${finalOutput}\nProvide your concise final findings or next tool_call.`;
-    }
+      return finalOutput;
+    };
+
+    const finalOutput = needsDesktopLock
+      ? await withDesktopLock(runSubAgentLoop)
+      : await runSubAgentLoop();
 
     liveSubAgentStore.upsertNode({
       id: nodeId,
@@ -398,8 +545,10 @@ export async function executeLiveSubAgent({
       status: 'completed'
     });
 
+    api.send('ghost:cursor:hide', { agentId: nodeId }).catch(() => {});
     return { success: true, id: nodeId, agent: cleanName, role, output: finalOutput };
   } catch (err) {
+    api.send('ghost:cursor:hide', { agentId: nodeId }).catch(() => {});
     liveSubAgentStore.upsertNode({
       id: nodeId,
       status: 'error',
@@ -450,11 +599,13 @@ export async function messageLiveSubAgent({
   });
 
   try {
-    const toolPrompt = buildToolSystemPrompt(
-      getEnabledTools(activeTools).filter((t) => t !== 'subAgent'),
+    const enabledToolIds = getEnabledTools(activeTools).filter((t) => t !== 'subAgent');
+    const toolPrompt = buildProgressiveToolSystemPrompt(
+      enabledToolIds,
       projectRoot,
       instruction
     );
+    const discoveredTools = new Set();
     let prompt = `Previous Output:\n${existing.output || 'None'}\n\nNew Instruction from Coordinator:\n${instruction}`;
     let finalOutput = '';
 
@@ -467,12 +618,23 @@ export async function messageLiveSubAgent({
         subController.signal
       );
       const calls = parseToolCalls(raw);
+      const discoveredAtTurnStart = new Set(discoveredTools);
       if (calls.length === 0) {
         finalOutput = stripToolCallBlocks(raw) || finalOutput || 'Updated.';
         break;
       }
       const results = [];
       for (const tc of calls) {
+        const toolAccess = processProgressiveToolCall(
+          tc,
+          enabledToolIds,
+          discoveredTools,
+          discoveredAtTurnStart
+        );
+        if (toolAccess.handled) {
+          results.push(toolAccess.result);
+          continue;
+        }
         const res = await api
           .send('tool:execute', {
             ...tc,
@@ -573,7 +735,7 @@ export async function runMultiAgentWorkflow({
     }),
     callAgentLlm(
       target,
-      `You are the Planner Agent. Produce a concise step-by-step action plan using available tools: [${getEnabledTools(activeTools).join(', ')}].`,
+      `${buildProgressiveToolSystemPrompt(getEnabledTools(activeTools), projectRoot, goal)}\nYou are the Planner Agent. Produce a concise step-by-step plan based on the enabled skill categories. Do not call tools; the Executor will discover and invoke required capabilities.`,
       `Goal: ${goal}\nCoordinator brief:\n${coordOut}`,
       signal
     ).then((res) => {
@@ -585,7 +747,9 @@ export async function runMultiAgentWorkflow({
 
   // 3. Executor (can invoke real tools up to 3 turns)
   emitNode('executor', { status: 'running', output: 'Executing plan & tools...' });
-  const toolPrompt = buildToolSystemPrompt(getEnabledTools(activeTools), projectRoot, goal);
+  const enabledToolIds = getEnabledTools(activeTools);
+  const toolPrompt = buildProgressiveToolSystemPrompt(enabledToolIds, projectRoot, goal);
+  const discoveredTools = new Set();
   let execInput = `Goal: ${goal}\n\nResearcher findings:\n${researchOut}\n\nPlanner steps:\n${planOut}\n\nExecute any needed tool_calls or summarize what was performed.`;
   let execOut = '';
 
@@ -598,6 +762,7 @@ export async function runMultiAgentWorkflow({
       signal
     );
     const calls = parseToolCalls(raw);
+    const discoveredAtTurnStart = new Set(discoveredTools);
     if (calls.length === 0) {
       execOut = stripToolCallBlocks(raw) || execOut || 'Executed without external tool calls.';
       break;
@@ -605,6 +770,16 @@ export async function runMultiAgentWorkflow({
 
     const toolLogs = [];
     for (const tc of calls) {
+      const toolAccess = processProgressiveToolCall(
+        tc,
+        enabledToolIds,
+        discoveredTools,
+        discoveredAtTurnStart
+      );
+      if (toolAccess.handled) {
+        toolLogs.push(toolAccess.result);
+        continue;
+      }
       emitNode('executor', { status: 'running', output: `Running ${tc.tool}.${tc.action}...` });
       const res = await api
         .send('tool:execute', {

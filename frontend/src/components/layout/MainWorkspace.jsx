@@ -1,13 +1,24 @@
-import React, { useEffect } from 'react';
+import React, { lazy, Suspense, useEffect } from 'react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { TABS } from '../../constants/navigation';
 import { Header } from './Header';
-import { ChatWorkspace } from '../chat/ChatWorkspace';
-import { OrchestrationView } from '../orchestration/OrchestrationView';
-import { FilesWorkspace } from '../files/FilesWorkspace';
-import { Marketplace } from '../marketplace/Marketplace';
-import { LiveAudioOverlay } from '../audio/LiveAudioOverlay';
 import { AuthLayout } from '../auth/AuthLayout';
+
+const ChatWorkspace = lazy(() =>
+  import('../chat/ChatWorkspace').then((module) => ({ default: module.ChatWorkspace }))
+);
+const OrchestrationView = lazy(() =>
+  import('../orchestration/OrchestrationView').then((module) => ({ default: module.OrchestrationView }))
+);
+const FilesWorkspace = lazy(() =>
+  import('../files/FilesWorkspace').then((module) => ({ default: module.FilesWorkspace }))
+);
+const Marketplace = lazy(() =>
+  import('../marketplace/Marketplace').then((module) => ({ default: module.Marketplace }))
+);
+const LiveAudioOverlay = lazy(() =>
+  import('../audio/LiveAudioOverlay').then((module) => ({ default: module.LiveAudioOverlay }))
+);
 
 export function MainWorkspace() {
   const { currentTab, isLiveAudioOpen, openLiveAudio, closeLiveAudio } = useWorkspace();
@@ -28,18 +39,21 @@ export function MainWorkspace() {
     <main className="main-workspace" id="main-workspace">
       <Header />
       <div className="main-workspace__content">
-        {currentTab === TABS.CHAT && <ChatWorkspace />}
-        {currentTab === TABS.ORCHESTRATION && <OrchestrationView />}
-        {currentTab === TABS.FILES && <FilesWorkspace />}
-        {currentTab === TABS.MARKETPLACE && <Marketplace />}
+        <Suspense fallback={<div role="status" style={{ padding: 24, color: 'var(--text-muted)' }}>Loading view…</div>}>
+          {currentTab === TABS.CHAT && <ChatWorkspace />}
+          {currentTab === TABS.ORCHESTRATION && <OrchestrationView />}
+          {currentTab === TABS.FILES && <FilesWorkspace />}
+          {currentTab === TABS.MARKETPLACE && <Marketplace />}
+        </Suspense>
       </div>
       <AuthLayout />
 
       {/* Singleton Live Audio PersonaPlex & Liquid Orb Overlay */}
-      <LiveAudioOverlay
-        isOpen={isLiveAudioOpen}
-        onClose={closeLiveAudio}
-      />
+      {isLiveAudioOpen && (
+        <Suspense fallback={null}>
+          <LiveAudioOverlay isOpen={isLiveAudioOpen} onClose={closeLiveAudio} />
+        </Suspense>
+      )}
     </main>
   );
 }

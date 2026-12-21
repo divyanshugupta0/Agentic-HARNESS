@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Square, Check, Sparkles, Mic, MicOff, SlidersHorizontal, FileText, ChevronDown, ChevronRight, ArrowLeft, Search, Cpu } from 'lucide-react';
+import { ArrowUp, Paperclip, Square, Check, Sparkles, Mic, MicOff, Waves, X, Loader2, SlidersHorizontal, FileText, ChevronDown, ChevronRight, ArrowLeft, Search, Cpu } from 'lucide-react';
 import { useChat } from '../../hooks/useChat';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { providerService } from '../../services/providerService';
+import { audioConfigService } from '../../services/audioConfigService';
+import { api } from '../../services/api';
+import { encodePcmWavBase64 } from '../../utils/audioEncoding.js';
 import { Modal } from '../common/Modal';
 import { AudioSettingsModal } from '../audio/AudioSettingsModal';
 
@@ -22,6 +25,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   const {
     agentStatus,
     stopAgent,
+    steerAgent,
     selectedModel,
     setSelectedModel
   } = useChat();
@@ -35,7 +39,15 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   const [fileAttachments, setFileAttachments] = useState([]);
   const [imageAttachments, setImageAttachments] = useState([]);
   const [imageNotice, setImageNotice] = useState('');
+  const [audioNotice, setAudioNotice] = useState('');
+  const [isPromptRecording, setIsPromptRecording] = useState(false);
+  const [isPromptTranscribing, setIsPromptTranscribing] = useState(false);
   const fileInputRef = useRef(null);
+  const promptRecorderRef = useRef(null);
+  const promptRecordingStreamRef = useRef(null);
+  const promptRecordingChunksRef = useRef([]);
+  const promptRecordingStartRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
     return providerService.subscribe(() => {
@@ -44,8 +56,25 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
     });
   }, []);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      const recorder = promptRecorderRef.current;
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        if (recorder.state !== 'inactive') {
+          try { recorder.stop(); } catch (_) {}
+        }
+      }
+      promptRecordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
   const isRunning = agentStatus === 'running';
   const isPaused = agentStatus === 'paused';
+  const isPromptAudioActive = isPromptRecording || isPromptTranscribing;
   const activeModelObj = availableModels.find((m) => m.id === selectedModel) || availableModels[0] || null;
   const supportsVision = isVisionCapableModel(activeModelObj);
   const selectedProvider = configuredProviders.find((p) => p.id === activeProviderId) || null;
@@ -91,10 +120,165 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
     onSubmit(value, { images: imagesToSend, files: filesToSend });
   };
 
+  const dispatchSteer = () => {
+    const instruction = value.trim();
+    if (!instruction) return;
+    const result = steerAgent(instruction);
+    if (result?.success) {
+      onChange('');
+    } else {
+      setImageNotice(result?.error || 'Could not steer the active agent run.');
+    }
+  };
+
+  const releasePromptRecording = ({ discard = false } = {}) => {
+    const recorder = promptRecorderRef.current;
+    if (recorder && discard) {
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      if (recorder.state !== 'inactive') {
+        try { recorder.stop(); } catch (_) {}
+      }
+    }
+    promptRecordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    promptRecorderRef.current = null;
+    promptRecordingStreamRef.current = null;
+    if (discard) promptRecordingChunksRef.current = [];
+  };
+
+  const startPromptRecording = async () => {
+    if (isPromptRecording || isPromptTranscribing || promptRecordingStartRef.current) return;
+    promptRecordingStartRef.current = true;
+    setAudioNotice('');
+    let stream;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        throw new Error('Microphone recording is not supported in this environment.');
+      }
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      promptRecordingStreamRef.current = stream;
+      promptRecordingChunksRef.current = [];
+      const mimeType = typeof MediaRecorder.isTypeSupported === 'function' &&
+        MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : undefined;
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recorder.ondataavailable = (event) => {
+        if (event.data?.size) promptRecordingChunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        releasePromptRecording({ discard: true });
+        setIsPromptRecording(false);
+        setAudioNotice('Microphone recording failed. Check microphone permissions and try again.');
+      };
+      promptRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsPromptRecording(true);
+    } catch (error) {
+      if (promptRecordingStreamRef.current || promptRecorderRef.current) {
+        releasePromptRecording({ discard: true });
+      } else {
+        stream?.getTracks().forEach((track) => track.stop());
+      }
+      if (isMountedRef.current) {
+        setAudioNotice(error?.message || 'Unable to access the microphone.');
+      }
+    } finally {
+      promptRecordingStartRef.current = false;
+    }
+  };
+
+  const discardPromptRecording = () => {
+    releasePromptRecording({ discard: true });
+    setIsPromptRecording(false);
+    setIsPromptTranscribing(false);
+  };
+
+  const acceptPromptRecording = async () => {
+    const recorder = promptRecorderRef.current;
+    if (!recorder || recorder.state === 'inactive') return;
+
+    setIsPromptRecording(false);
+    setIsPromptTranscribing(true);
+    setAudioNotice('');
+    try {
+      const audioBlob = await new Promise((resolve, reject) => {
+        recorder.addEventListener('stop', () => {
+          resolve(new Blob(promptRecordingChunksRef.current, {
+            type: recorder.mimeType || 'audio/webm'
+          }));
+        }, { once: true });
+        recorder.addEventListener('error', (event) => {
+          reject(event.error || new Error('Audio recording failed.'));
+        }, { once: true });
+        recorder.stop();
+      });
+      releasePromptRecording();
+      if (!isMountedRef.current) return;
+      if (!audioBlob.size) throw new Error('No audio was recorded. Try speaking closer to the microphone.');
+
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) throw new Error('Audio decoding is not supported in this environment.');
+      const audioContext = new AudioContextClass();
+      let wavBase64;
+      try {
+        const decoded = await audioContext.decodeAudioData(await audioBlob.arrayBuffer());
+        const monoSamples = new Float32Array(decoded.length);
+        for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+          const samples = decoded.getChannelData(channel);
+          for (let i = 0; i < samples.length; i++) {
+            monoSamples[i] += samples[i] / decoded.numberOfChannels;
+          }
+        }
+        wavBase64 = encodePcmWavBase64([monoSamples], decoded.sampleRate);
+      } finally {
+        await audioContext.close();
+      }
+      if (!isMountedRef.current) return;
+
+      const audioConfig = audioConfigService.getConfig();
+      const result = await api.send('audio:transcribe-local', {
+        wavBase64,
+        language: audioConfig.sttLanguage || 'en',
+        model: audioConfig.whisperModel || 'base'
+      });
+      if (!result?.success) {
+        throw new Error(result?.error || 'Local Whisper transcription failed.');
+      }
+      const transcript = String(result.text || '').trim();
+      if (!transcript) throw new Error('No speech was recognized. Try recording again.');
+
+      if (!isMountedRef.current) return;
+      const existingText = value.trimEnd();
+      onChange(existingText ? `${existingText}\n${transcript}` : transcript);
+      requestAnimationFrame(() => inputRef?.current?.focus());
+    } catch (error) {
+      if (isMountedRef.current) {
+        setAudioNotice(error?.message || 'Unable to transcribe the recording.');
+      }
+    } finally {
+      releasePromptRecording({ discard: true });
+      if (isMountedRef.current) setIsPromptTranscribing(false);
+    }
+  };
+
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if ((value.trim() || fileAttachments.length > 0 || imageAttachments.length > 0) && !isRunning) {
+      if (isRunning || isPaused) {
+        dispatchSteer();
+      } else if (value.trim() || fileAttachments.length > 0 || imageAttachments.length > 0) {
         dispatchSubmit();
       }
     }
@@ -199,6 +383,10 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
     if (!items) return;
     for (const item of items) {
       if (item.type && item.type.startsWith('image/')) {
+        if (isRunning || isPaused) {
+          e.preventDefault();
+          return;
+        }
         if (!supportsVision) {
           e.preventDefault();
           showNonVisionNotice();
@@ -214,6 +402,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   };
 
   const handleDrop = (e) => {
+    if (isRunning || isPaused) return;
     const files = Array.from(e.dataTransfer?.files || []);
     if (files.length === 0) return;
     e.preventDefault();
@@ -234,7 +423,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
   return (
     <div className="prompt-composer" id="chat-prompt-composer">
       <div
-        className="prompt-composer__box"
+        className={`prompt-composer__box${isPromptRecording ? ' prompt-composer__box--recording' : ''}`}
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
       >
@@ -251,6 +440,18 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
             }}
           >
             {imageNotice}
+          </div>
+        )}
+        {audioNotice && (
+          <div
+            role="status"
+            style={{
+              fontSize: '11.5px',
+              color: 'var(--text-muted)',
+              padding: '2px 4px'
+            }}
+          >
+            {audioNotice}
           </div>
         )}
         {imageAttachments.length > 0 && (
@@ -303,27 +504,45 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
           </div>
         )}
 
-        <textarea
-          ref={inputRef}
-          id="chat-prompt-input"
-          className="prompt-composer__textarea"
-          placeholder={
-            isLiveAudioOpen
-              ? 'Audio Mode active — speak to the Neural Orb (click mic to exit)'
-              : 'Ask OpenAnchor to analyze files, run tasks, or orchestrate workflows... (Shift+Enter for new line)'
-          }
-          rows={2}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          disabled={isLiveAudioOpen || (isRunning && !isPaused)}
-        />
+        <div className="prompt-composer__input-area">
+          <textarea
+            ref={inputRef}
+            id="chat-prompt-input"
+            className={`prompt-composer__textarea${isPromptRecording ? ' prompt-composer__textarea--recording' : ''}`}
+            placeholder={
+              isPromptRecording
+                ? 'Recording voice prompt...'
+                : isPromptTranscribing
+                  ? 'Transcribing recording...'
+                  : isLiveAudioOpen
+                    ? 'Audio Mode active — speak to the Neural Orb (click mic to exit)'
+                    : isRunning || isPaused
+                      ? 'Steer the active run... (Shift+Enter for new line)'
+                      : 'Ask OpenAnchor to analyze files, run tasks, or orchestrate workflows... (Shift+Enter for new line)'
+            }
+            rows={2}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            disabled={isLiveAudioOpen || isPromptAudioActive}
+          />
+          {isPromptRecording && (
+            <div className="prompt-composer__recording-wave" role="status" aria-label="Recording voice prompt">
+              <div className="prompt-composer__recording-bars" aria-hidden="true">
+                {Array.from({ length: 19 }, (_, index) => (
+                  <span key={index} style={{ '--wave-index': index }} />
+                ))}
+              </div>
+              <span>Listening</span>
+            </div>
+          )}
+        </div>
 
         <div className="prompt-composer__toolbar">
           <div
             className="prompt-composer__tools"
-            style={isLiveAudioOpen ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+            style={isLiveAudioOpen || isPromptAudioActive ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
           >
             {/* Attachment Button */}
             <input
@@ -336,12 +555,14 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
               multiple
               ref={fileInputRef}
               style={{ display: 'none' }}
+              disabled={isRunning || isPaused || isPromptAudioActive}
               onChange={handleFileSelect}
             />
             <button
               type="button"
               className="btn-icon"
               onClick={() => fileInputRef.current?.click()}
+              disabled={isRunning || isPaused || isPromptAudioActive}
               title={supportsVision ? 'Attach file or image (Vision active)' : 'Attach local file context (Active model is text-only)'}
               id="prompt-attach-file-btn"
             >
@@ -364,18 +585,65 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
 
           {/* Right Action: Single Stop / Send / Mic Button (ChatGPT-style) */}
           <div style={{ display: 'flex', alignItems: 'center' }}>
-            {isRunning || isPaused ? (
+            {isPromptRecording ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  id="prompt-dictation-cancel-btn"
+                  className="prompt-composer__send-btn"
+                  onClick={discardPromptRecording}
+                  title="Discard recording"
+                  aria-label="Discard recording"
+                  style={{ backgroundColor: 'var(--accent-rose, #ef4444)', color: '#ffffff' }}
+                >
+                  <X size={17} />
+                </button>
+                <button
+                  type="button"
+                  id="prompt-live-audio-btn"
+                  className="prompt-composer__send-btn"
+                  onClick={acceptPromptRecording}
+                  title="Accept recording and transcribe"
+                  aria-label="Accept recording"
+                >
+                  <Check size={17} />
+                </button>
+              </div>
+            ) : isPromptTranscribing ? (
               <button
                 type="button"
-                id="chat-stop-button"
                 className="prompt-composer__send-btn"
-                onClick={stopAgent}
-                title="Stop agent run"
-                aria-label="Stop agent run"
-                style={{ backgroundColor: 'var(--accent-rose, #ef4444)', color: '#ffffff' }}
+                disabled
+                title="Transcribing recording"
+                aria-label="Transcribing recording"
               >
-                <Square size={14} fill="currentColor" />
+                <Loader2 size={17} className="prompt-composer__recording-spinner" />
               </button>
+            ) : isRunning || isPaused ? (
+              value.trim() ? (
+                <button
+                  type="button"
+                  id="chat-steer-button"
+                  className="prompt-composer__send-btn"
+                  onClick={dispatchSteer}
+                  title="Steer active run (Enter)"
+                  aria-label="Steer active run"
+                >
+                  <ArrowUp size={17} />
+                </button>
+              ) : (
+                  <button
+                    type="button"
+                    id="chat-stop-button"
+                    className="prompt-composer__send-btn"
+                    onClick={stopAgent}
+                    title="Stop agent run"
+                    aria-label="Stop agent run"
+                    style={{ backgroundColor: 'var(--accent-rose, #ef4444)', color: '#ffffff' }}
+                  >
+                    <Square size={14} fill="currentColor" />
+                  </button>
+              )
             ) : value.trim() || fileAttachments.length > 0 || imageAttachments.length > 0 ? (
               <button
                 type="button"
@@ -401,6 +669,17 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                 </button>
                 <button
                   type="button"
+                  id="prompt-dictation-btn"
+                  className="prompt-composer__send-btn"
+                  onClick={startPromptRecording}
+                  title="Record a voice prompt"
+                  aria-label="Record a voice prompt"
+                  disabled={isLiveAudioOpen || isRunning || isPaused}
+                >
+                  <Mic size={17} />
+                </button>
+                <button
+                  type="button"
                   id="prompt-live-audio-btn"
                   className="prompt-composer__send-btn"
                   style={isLiveAudioOpen ? { backgroundColor: '#ef4444', color: '#ffffff' } : undefined}
@@ -408,7 +687,7 @@ export function PromptInput({ inputRef, value, onChange, onSubmit }) {
                   title={isLiveAudioOpen ? 'Stop Audio Mode' : 'Start Audio Mode'}
                   aria-label={isLiveAudioOpen ? 'Stop Audio Mode' : 'Start Audio Mode'}
                 >
-                  {isLiveAudioOpen ? <MicOff size={17} /> : <Mic size={17} />}
+                  {isLiveAudioOpen ? <MicOff size={17} /> : <Waves size={17} />}
                 </button>
               </div>
             )}

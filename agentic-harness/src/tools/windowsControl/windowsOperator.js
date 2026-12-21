@@ -49,6 +49,12 @@ public class WinHumanCore {
     public static extern bool SetCursorPos(int X, int Y);
 
     [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
@@ -89,6 +95,12 @@ public class WinHumanCore {
 
     [DllImport("gdi32.dll")]
     public static extern bool DeleteObject(IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT {
+        public int X;
+        public int Y;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT {
@@ -191,6 +203,43 @@ async function moveMouseSmooth(targetX, targetY, speed = 1) {
   return { success: true, x: targetX, y: targetY };
 }
 
+function buildSelfCloseClickGuardPs() {
+  return `
+    $fg = [WinHumanCore]::GetForegroundWindow();
+    if ($fg -ne [IntPtr]::Zero) {
+      [uint32]$fgPid = 0;
+      [WinHumanCore]::GetWindowThreadProcessId($fg, [ref]$fgPid) | Out-Null;
+      $sb = New-Object System.Text.StringBuilder 256;
+      [WinHumanCore]::GetWindowText($fg, $sb, 256) | Out-Null;
+      $fgTitle = $sb.ToString().ToLowerInvariant();
+      $isOwn = ($fgPid -eq ${process.pid}) -or $fgTitle.Contains('openanchor') -or $fgTitle.Contains('agentic harness') -or $fgTitle.Contains('agentic-harness');
+      if ($isOwn) {
+        $wr = New-Object WinHumanCore+RECT;
+        $pt = New-Object WinHumanCore+POINT;
+        if ([WinHumanCore]::GetWindowRect($fg, [ref]$wr) -and [WinHumanCore]::GetCursorPos([ref]$pt)) {
+          if ($pt.Y -ge $wr.Top -and $pt.Y -le ($wr.Top + 48) -and $pt.X -ge ($wr.Right - 56) -and $pt.X -le $wr.Right) {
+            Write-Output "BLOCKED_SELF_CLOSE";
+            exit 0;
+          }
+        }
+      }
+    }
+  `;
+}
+
+function isOwnAppWindowInfo(active) {
+  const lower = String(active?.title || '').toLowerCase();
+  const procLower = String(active?.processName || '').toLowerCase();
+  return (
+    active?.processId === process.pid ||
+    lower.includes('openanchor') ||
+    lower.includes('agentic harness') ||
+    lower.includes('agentic-harness') ||
+    procLower === 'electron' ||
+    procLower === 'openanchor'
+  );
+}
+
 /**
  * Click at specific coordinates or current position
  * @param {number} [x]
@@ -198,8 +247,9 @@ async function moveMouseSmooth(targetX, targetY, speed = 1) {
  * @param {'left'|'right'|'middle'} [button='left']
  */
 async function click(x = null, y = null, button = 'left') {
-  if (x !== null && y !== null) {
-    await moveMouseSmooth(x, y, 2);
+  const hasCoordinates = x !== null && y !== null;
+  if (hasCoordinates && (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y)))) {
+    throw new Error('Click coordinates must be finite numbers.');
   }
 
   let down = MOUSE_FLAGS.LEFT_DOWN;
@@ -212,13 +262,22 @@ async function click(x = null, y = null, button = 'left') {
     up = MOUSE_FLAGS.MIDDLE_UP;
   }
 
+  const guardPs = button === 'left' ? buildSelfCloseClickGuardPs() : '';
+  const moveCursorPs = hasCoordinates
+    ? `[WinHumanCore]::SetCursorPos(${Math.round(Number(x))}, ${Math.round(Number(y))}) | Out-Null;`
+    : '';
   const script = `
     ${WIN32_OPERATOR_CORE}
+    ${moveCursorPs}
+    ${guardPs}
     [WinHumanCore]::mouse_event(${down}, 0, 0, 0, 0);
     Start-Sleep -Milliseconds 35;
     [WinHumanCore]::mouse_event(${up}, 0, 0, 0, 0);
   `;
-  await runPowerShell(script);
+  const out = await runPowerShell(script);
+  if (String(out || '').includes('BLOCKED_SELF_CLOSE')) {
+    throw new Error('Blocked: Click targets OpenAnchor\'s own window close button.');
+  }
   return { success: true, button, x, y };
 }
 
@@ -226,12 +285,18 @@ async function click(x = null, y = null, button = 'left') {
  * Double click at coordinates or current position
  */
 async function doubleClick(x = null, y = null) {
-  if (x !== null && y !== null) {
-    await moveMouseSmooth(x, y, 2);
+  const hasCoordinates = x !== null && y !== null;
+  if (hasCoordinates && (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y)))) {
+    throw new Error('Double-click coordinates must be finite numbers.');
   }
 
+  const moveCursorPs = hasCoordinates
+    ? `[WinHumanCore]::SetCursorPos(${Math.round(Number(x))}, ${Math.round(Number(y))}) | Out-Null;`
+    : '';
   const script = `
     ${WIN32_OPERATOR_CORE}
+    ${moveCursorPs}
+    ${buildSelfCloseClickGuardPs()}
     [WinHumanCore]::mouse_event(${MOUSE_FLAGS.LEFT_DOWN}, 0, 0, 0, 0);
     Start-Sleep -Milliseconds 25;
     [WinHumanCore]::mouse_event(${MOUSE_FLAGS.LEFT_UP}, 0, 0, 0, 0);
@@ -240,7 +305,10 @@ async function doubleClick(x = null, y = null) {
     Start-Sleep -Milliseconds 25;
     [WinHumanCore]::mouse_event(${MOUSE_FLAGS.LEFT_UP}, 0, 0, 0, 0);
   `;
-  await runPowerShell(script);
+  const out = await runPowerShell(script);
+  if (String(out || '').includes('BLOCKED_SELF_CLOSE')) {
+    throw new Error('Blocked: Double-click targets OpenAnchor\'s own window close button.');
+  }
   return { success: true, action: 'doubleClick', x, y };
 }
 
@@ -332,6 +400,16 @@ async function pressHotkey(...keys) {
     throw new Error(`Unrecognized hotkey combination: [${keyList.join(' + ')}]`);
   }
 
+  const isCloseCombo =
+    (keyList.includes('alt') && keyList.includes('f4')) ||
+    (keyList.includes('ctrl') && (keyList.includes('w') || keyList.includes('q')));
+  if (isCloseCombo) {
+    const active = await getActiveWindowFast();
+    if (isOwnAppWindowInfo(active)) {
+      throw new Error(`Blocked: Hotkey [${keyList.join(' + ')}] would close OpenAnchor's own window.`);
+    }
+  }
+
   // Generate C# down calls in order, then up calls in reverse order
   const downCalls = vkCodes.map(vk => `[WinHumanCore]::keybd_event(${vk}, 0, 0, 0);`).join('\n');
   const upCalls = [...vkCodes].reverse().map(vk => `[WinHumanCore]::keybd_event(${vk}, 0, 2, 0);`).join('\n');
@@ -395,8 +473,7 @@ const selectAll = async () => pressHotkey('ctrl', 'a');
 const save = async () => pressHotkey('ctrl', 's');
 const closeActiveWindow = async () => {
   const active = await getActiveWindow();
-  const lower = (active?.title || '').toLowerCase();
-  if (lower.includes('openanchor') || lower.includes('agentic harness') || lower.includes('agentic-harness')) {
+  if (isOwnAppWindowInfo(active)) {
     throw new Error('Security Violation: Agent is strictly prohibited from closing its own application window via Alt+F4.');
   }
   return pressHotkey('alt', 'f4');
@@ -420,6 +497,15 @@ const UWP_URI_ALIASES = {
   calendar: 'outlookcal:'
 };
 
+const APP_EXECUTABLE_ALIASES = {
+  'microsoft edge': 'msedge',
+  edge: 'msedge',
+  'google chrome': 'chrome',
+  chrome: 'chrome',
+  'visual studio code': 'code',
+  'vs code': 'code'
+};
+
 async function launchApp(appNameOrPath, args = '') {
   if (Array.isArray(appNameOrPath)) appNameOrPath = appNameOrPath[0];
   if (appNameOrPath && typeof appNameOrPath === 'object') {
@@ -429,11 +515,21 @@ async function launchApp(appNameOrPath, args = '') {
   if (!rawName) {
     throw new Error('Application name or path is required');
   }
-  const mapped = UWP_URI_ALIASES[rawName.toLowerCase()] || rawName;
+  const normalizedName = rawName.toLowerCase();
+  const mapped = UWP_URI_ALIASES[normalizedName] || APP_EXECUTABLE_ALIASES[normalizedName] || rawName;
   const safePath = mapped.replace(/"/g, '`"');
   const argPart = args ? ` -ArgumentList "${String(args).replace(/"/g, '`"')}"` : '';
   const script = `
-    Start-Process -FilePath "${safePath}"${argPart} -ErrorAction Stop;
+    $target = "${safePath}";
+    if ($target -eq 'msedge') {
+      $edgePaths = @(
+        (Join-Path \${env:ProgramFiles(x86)} 'Microsoft\\Edge\\Application\\msedge.exe'),
+        (Join-Path $env:ProgramFiles 'Microsoft\\Edge\\Application\\msedge.exe')
+      );
+      $edgePath = $edgePaths | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1;
+      if ($edgePath) { $target = $edgePath; }
+    }
+    Start-Process -FilePath $target${argPart} -ErrorAction Stop;
     Start-Sleep -Milliseconds 900;
     Write-Output "LAUNCHED";
   `;
@@ -460,7 +556,10 @@ async function openWithDefault(target) {
  * @param {string} windowTitleQuery
  */
 async function closeWindow(windowTitleQuery) {
-  const queryLower = String(windowTitleQuery || '').toLowerCase();
+  const queryLower = String(windowTitleQuery || '').trim().toLowerCase();
+  if (!queryLower) {
+    throw new Error('closeWindow requires a non-empty windowTitleQuery.');
+  }
   if (queryLower.includes('openanchor') || queryLower.includes('agentic harness') || queryLower.includes('agentic-harness') || queryLower === 'electron') {
     throw new Error(`Security Violation: Agent is strictly prohibited from closing its own application window ("${windowTitleQuery}").`);
   }
@@ -468,11 +567,16 @@ async function closeWindow(windowTitleQuery) {
   const script = `
     Add-Type -AssemblyName UIAutomationClient;
     ${WIN32_OPERATOR_CORE}
-    $query = "${windowTitleQuery.replace(/"/g, '`"')}";
+    $query = "${String(windowTitleQuery).replace(/"/g, '`"')}";
     $root = [System.Windows.Automation.AutomationElement]::RootElement;
     $all = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition);
     foreach ($w in $all) {
-      if ($w.Current.Name -like "*$query*" -or (Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName -like "*$query*") {
+      $wPid = $w.Current.ProcessId;
+      if ($wPid -eq ${process.pid}) { continue; }
+      $wName = [string]$w.Current.Name;
+      $wProc = (Get-Process -Id $wPid -ErrorAction SilentlyContinue).ProcessName;
+      if ($wName -like "*openanchor*" -or $wName -like "*agentic harness*" -or $wProc -eq "electron" -or $wProc -eq "OpenAnchor") { continue; }
+      if ($wName -like "*$query*" -or $wProc -like "*$query*") {
         $h = [IntPtr]$w.Current.NativeWindowHandle;
         [WinHumanCore]::SendMessage($h, 0x0010, [IntPtr]0, [IntPtr]0); # 0x0010 = WM_CLOSE
         Write-Output "CLOSED";
@@ -917,41 +1021,95 @@ async function notify(title, message) {
 
 // --- HIGH-LEVEL HUMAN WORKFLOW RUNNER ---
 
-/**
- * Execute a sequential multi-step human workflow
- * @param {Array<{ action: string, [key: string]: any }>} steps
- */
-async function runHumanWorkflow(steps = []) {
+/** Run an ordered sequence of visible desktop actions from one tool call. */
+async function runHumanWorkflow(input = [], options = {}) {
+  const steps = Array.isArray(input) ? input : input?.steps;
+  if (!Array.isArray(steps) || steps.length === 0) {
+    throw new Error('runHumanWorkflow requires a non-empty steps array');
+  }
+  const maxSteps = Math.min(Math.max(Number(options.maxSteps ?? input?.maxSteps) || 60, 1), 100);
+  if (steps.length > maxSteps) {
+    throw new Error(`Workflow has ${steps.length} steps; the maximum is ${maxSteps}`);
+  }
+  const stopOnError = options.stopOnError ?? input?.stopOnError ?? true;
   const results = [];
-  for (let i = 0; i < steps.length; i++) {
-    const step = steps[i];
-    const { action } = step;
+  const wait = async (rawMs) => {
+    const ms = Math.min(Math.max(Number(rawMs) || 0, 0), 15000);
+    if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
+    return ms;
+  };
+  const namedArgs = (step, action) => {
+    switch (action) {
+      case 'launchApp': return [step.app || step.target, step.args];
+      case 'moveMouseSmooth': return [step.x, step.y, step.speed];
+      case 'click': return [step.x, step.y, step.button];
+      case 'doubleClick': case 'rightClick': return [step.x, step.y];
+      case 'dragAndDrop': return [step.fromX, step.fromY, step.toX, step.toY, step.speed];
+      case 'scroll': return [step.direction, step.amount ?? step.clicks, step.x, step.y];
+      case 'scrollAt': return [step.x, step.y, step.direction, step.amount];
+      case 'clickAndType': return [step.x, step.y, step.text];
+      case 'type': return [step.text, step.keyDelayMs ?? step.charDelayMs];
+      case 'pressHotkey': return [step.keys || step.hotkey];
+      case 'openWithDefault': return [step.target];
+      case 'closeWindow': case 'switchWindow': case 'focusWindow': case 'getActiveWindow': return [step.window];
+      case 'setWindowState': return [step.window, step.state];
+      case 'seeScreen': return [step.options || step.outputPath];
+      case 'seeScreenRegion': return [step.x, step.y, step.width, step.height, step.options];
+      case 'speak': return [step.text, step.rate];
+      case 'notify': return [step.title, step.text || step.message];
+      default: return [];
+    }
+  };
+  const allowedActions = new Set([
+    'launchApp', 'moveMouseSmooth', 'click', 'doubleClick', 'rightClick', 'dragAndDrop',
+    'scroll', 'scrollAt', 'clickAndType', 'type', 'pressHotkey', 'openWithDefault',
+    'closeWindow', 'setWindowState', 'switchWindow', 'openStartMenu', 'openRunDialog',
+    'showDesktop', 'switchApp', 'copy', 'paste', 'selectAll', 'save', 'closeActiveWindow',
+    'focusWindow',
+    'openTaskManager', 'seeScreen', 'seeScreenRegion', 'getActiveWindow', 'speak', 'notify', 'wait'
+  ]);
 
-    let res = null;
-    if (action === 'launchApp') res = await launchApp(step.app || step.target, step.args);
-    else if (action === 'click') res = await click(step.x, step.y, step.button);
-    else if (action === 'doubleClick') res = await doubleClick(step.x, step.y);
-    else if (action === 'rightClick') res = await rightClick(step.x, step.y);
-    else if (action === 'type') res = await type(step.text, step.delay);
-    else if (action === 'clickAndType') res = await clickAndType(step.x, step.y, step.text);
-    else if (action === 'pressHotkey') res = await pressHotkey(step.keys || step.hotkey);
-    else if (action === 'openWithDefault') res = await openWithDefault(step.target);
-    else if (action === 'closeWindow') res = await closeWindow(step.window);
-    else if (action === 'switchWindow') res = await switchWindow(step.window);
-    else if (action === 'setWindowState') res = await setWindowState(step.window, step.state);
-    else if (action === 'scroll') res = await scroll(step.direction, step.clicks);
-    else if (action === 'dragAndDrop') res = await dragAndDrop(step.fromX, step.fromY, step.toX, step.toY);
-    else if (action === 'seeScreen') res = await seeScreen(step.outputPath);
-    else if (action === 'speak') res = await speak(step.text);
-    else if (action === 'wait') {
-      await new Promise(r => setTimeout(r, step.ms || 1000));
-      res = { waitedMs: step.ms || 1000 };
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    const action = step?.action;
+    if (!step || typeof step !== 'object' || !allowedActions.has(action)) {
+      const error = `Unsupported workflow action at step ${i + 1}: ${action || '(missing action)'}`;
+      if (stopOnError && step?.continueOnError !== true) {
+        return { success: false, stoppedAtStep: i + 1, stepsExecuted: results.length, error, trace: results };
+      }
+      results.push({ step: i + 1, action: action || null, success: false, error });
+      continue;
     }
 
-    results.push({ step: i + 1, action, result: res });
+    const waitBeforeMs = await wait(step.waitBeforeMs ?? step.delayBeforeMs);
+    try {
+      let result;
+      if (action === 'wait') {
+        const waitedMs = await wait(step.ms ?? step.waitMs ?? 1000);
+        result = { waitedMs };
+      } else {
+        const fn = module.exports[action];
+        const params = Array.isArray(step.params)
+          ? step.params
+          : action !== 'launchApp' && Array.isArray(step.args)
+          ? step.args
+          : namedArgs(step, action);
+        if (typeof fn !== 'function') throw new Error(`Workflow action is unavailable: ${action}`);
+        result = await fn(...params);
+      }
+      const waitAfterMs = await wait(step.waitAfterMs ?? step.delayMs);
+      results.push({ step: i + 1, action, success: true, waitBeforeMs, waitAfterMs, result });
+    } catch (err) {
+      const error = err?.message || String(err);
+      results.push({ step: i + 1, action, success: false, waitBeforeMs, error });
+      if (stopOnError && step.continueOnError !== true) {
+        return { success: false, stoppedAtStep: i + 1, stepsExecuted: results.length, error, trace: results };
+      }
+    }
   }
 
-  return { success: true, stepsExecuted: results.length, trace: results };
+  const success = results.every((entry) => entry.success);
+  return { success, stepsExecuted: results.length, trace: results };
 }
 
 module.exports = {

@@ -5,13 +5,17 @@ const STATUS_LABELS = {
   idle: 'Idle',
   running: 'Running',
   completed: 'Completed',
+  pending: 'Pending',
+  queued: 'Queued',
+  blocked: 'Blocked',
+  cancelled: 'Cancelled',
   paused: 'Paused',
   stopped: 'Stopped'
 };
 
 /**
  * Reusable status badge pill with semantic dot indicator.
- * @param {{ status?: 'active' | 'idle' | 'running' | 'completed' | 'paused' | 'stopped', label?: string }} props
+ * @param {{ status?: 'active' | 'idle' | 'running' | 'completed' | 'pending' | 'queued' | 'blocked' | 'cancelled' | 'paused' | 'stopped', label?: string }} props
  */
 export function StatusBadge({ status = 'idle', label }) {
   const normalized = (status || 'idle').toLowerCase();

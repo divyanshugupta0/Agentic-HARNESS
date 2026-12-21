@@ -3,8 +3,12 @@
  * Executes local CLI commands and manages processes.
  */
 
-const { exec } = require('child_process');
+const { exec, spawn } = require('child_process');
 const fs = require('fs');
+
+const backgroundTasks = new Map();
+let nextTaskCounter = 1;
+const MAX_TASK_OUTPUT = 64 * 1024;
 
 /**
  * Execute a shell command with security validation
@@ -50,6 +54,10 @@ async function runCommand(cmdOrObj, options = {}) {
         });
       }
     );
+    if (typeof opts.onOutput === 'function') {
+      child.stdout?.on('data', (chunk) => opts.onOutput({ stream: 'stdout', data: chunk.toString('utf8') }));
+      child.stderr?.on('data', (chunk) => opts.onOutput({ stream: 'stderr', data: chunk.toString('utf8') }));
+    }
   });
 }
 
@@ -100,6 +108,9 @@ async function killProcess(pidOrObj, force = false) {
   if (!Number.isFinite(pid) || pid <= 0) {
     throw new Error('Valid numeric PID is required');
   }
+  if (pid === process.pid || pid === process.ppid) {
+    throw new Error('Blocked: Cannot kill OpenAnchor\'s own process.');
+  }
 
   const isWin = process.platform === 'win32';
   const cmd = isWin
@@ -109,8 +120,137 @@ async function killProcess(pidOrObj, force = false) {
   return await runCommand(cmd);
 }
 
+/**
+ * Start a long-running command in the background (dev servers, watchers, builds).
+ */
+async function startBackgroundCommand(cmdOrObj, options = {}) {
+  const isObj = cmdOrObj && typeof cmdOrObj === 'object' && !Array.isArray(cmdOrObj);
+  const cmd = isObj ? (cmdOrObj.cmd ?? cmdOrObj.command ?? cmdOrObj.script ?? '') : cmdOrObj;
+  const opts = isObj ? { ...cmdOrObj, ...(options || {}) } : (options || {});
+  if (!cmd || !String(cmd).trim()) {
+    throw new Error('Command string is required');
+  }
+
+  const requestedCwd = opts.cwd;
+  const cwd = requestedCwd && fs.existsSync(requestedCwd) ? requestedCwd : process.cwd();
+  const taskId = `task_${nextTaskCounter++}_${Date.now()}`;
+  const child = spawn(String(cmd), {
+    cwd,
+    shell: true,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+
+  const entry = {
+    taskId,
+    command: String(cmd),
+    cwd,
+    pid: child.pid || null,
+    status: 'running',
+    exitCode: null,
+    stdout: '',
+    stderr: '',
+    startedAt: Date.now(),
+    endedAt: null,
+    process: child
+  };
+  const appendOut = (key, chunk) => {
+    entry[key] = (entry[key] + chunk.toString('utf8')).slice(-MAX_TASK_OUTPUT);
+  };
+  child.stdout?.on('data', (c) => appendOut('stdout', c));
+  child.stderr?.on('data', (c) => appendOut('stderr', c));
+  child.on('error', (err) => {
+    entry.status = 'failed';
+    entry.endedAt = Date.now();
+    appendOut('stderr', `\n${err?.message || err}`);
+  });
+  child.on('exit', (code) => {
+    if (entry.status === 'running') {
+      entry.status = code === 0 ? 'completed' : 'failed';
+    }
+    entry.exitCode = code;
+    entry.endedAt = Date.now();
+  });
+
+  backgroundTasks.set(taskId, entry);
+  return {
+    success: true,
+    taskId,
+    pid: entry.pid,
+    command: entry.command,
+    cwd: entry.cwd,
+    status: entry.status
+  };
+}
+
+function getCommandStatus(taskIdOrObj) {
+  const taskId = typeof taskIdOrObj === 'object' ? taskIdOrObj?.taskId : taskIdOrObj;
+  const entry = backgroundTasks.get(taskId);
+  if (!entry) {
+    return { success: false, error: `Unknown background task: ${taskId}` };
+  }
+  return {
+    success: true,
+    taskId: entry.taskId,
+    command: entry.command,
+    pid: entry.pid,
+    status: entry.status,
+    exitCode: entry.exitCode,
+    durationMs: (entry.endedAt || Date.now()) - entry.startedAt,
+    stdout: entry.stdout.slice(-8000),
+    stderr: entry.stderr.slice(-4000)
+  };
+}
+
+function sendCommandInput(taskIdOrObj, inputArg) {
+  const isObj = taskIdOrObj && typeof taskIdOrObj === 'object';
+  const taskId = isObj ? taskIdOrObj.taskId : taskIdOrObj;
+  const input = isObj ? (taskIdOrObj.input ?? '') : (inputArg ?? '');
+  const entry = backgroundTasks.get(taskId);
+  if (!entry) return { success: false, error: `Unknown background task: ${taskId}` };
+  if (entry.status !== 'running' || !entry.process?.stdin?.writable) {
+    return { success: false, error: `Task ${taskId} is not accepting input (status: ${entry.status}).` };
+  }
+  entry.process.stdin.write(String(input));
+  return { success: true, taskId };
+}
+
+async function killBackgroundCommand(taskIdOrObj) {
+  const taskId = typeof taskIdOrObj === 'object' ? taskIdOrObj?.taskId : taskIdOrObj;
+  const entry = backgroundTasks.get(taskId);
+  if (!entry) return { success: false, error: `Unknown background task: ${taskId}` };
+  if (entry.status === 'running') {
+    entry.status = 'killed';
+    entry.endedAt = Date.now();
+    try {
+      if (process.platform === 'win32' && entry.pid) {
+        await runCommand(`taskkill /F /T /PID ${entry.pid}`).catch(() => {});
+      } else {
+        entry.process.kill('SIGTERM');
+      }
+    } catch (_) {}
+  }
+  return { success: true, taskId, status: entry.status };
+}
+
+function listBackgroundCommands() {
+  return Array.from(backgroundTasks.values()).map((e) => ({
+    taskId: e.taskId,
+    command: e.command,
+    pid: e.pid,
+    status: e.status,
+    exitCode: e.exitCode,
+    durationMs: (e.endedAt || Date.now()) - e.startedAt
+  }));
+}
+
 module.exports = {
   runCommand,
   listProcesses,
-  killProcess
+  killProcess,
+  startBackgroundCommand,
+  getCommandStatus,
+  sendCommandInput,
+  killBackgroundCommand,
+  listBackgroundCommands
 };

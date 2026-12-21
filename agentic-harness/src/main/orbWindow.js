@@ -3,9 +3,6 @@ const path = require('path');
 
 let orbWindow = null;
 let orbAnchorBounds = null;
-let cursorFollowTimer = null;
-let cursorRestoreTimer = null;
-let cursorFollowActive = false;
 let lastOrbState = {
   phase: 'idle',
   statusText: 'IDLE'
@@ -67,13 +64,9 @@ function showOrbWindow() {
   if (!win.webContents.isLoading()) {
     win.webContents.send('orb:state', lastOrbState);
   }
-  // The floating orb is also the visible cursor. Keep it attached to the real
-  // pointer for the whole time it is shown, not just during one tool call.
-  followSystemCursorWithOrb(true);
 }
 
 function hideOrbWindow() {
-  stopOrbCursorFollow();
   if (orbWindow && !orbWindow.isDestroyed() && orbWindow.isVisible()) {
     orbWindow.hide();
   }
@@ -96,7 +89,7 @@ function updateOrbState(nextState = {}) {
 }
 
 function moveOrbWindow(dx = 0, dy = 0) {
-  if (!orbWindow || orbWindow.isDestroyed() || cursorFollowActive) return;
+  if (!orbWindow || orbWindow.isDestroyed()) return;
   const [x, y] = orbWindow.getPosition();
   const nextX = Math.round(x + Number(dx || 0));
   const nextY = Math.round(y + Number(dy || 0));
@@ -106,55 +99,7 @@ function moveOrbWindow(dx = 0, dy = 0) {
   }
 }
 
-function stopOrbCursorFollow() {
-  if (cursorRestoreTimer) {
-    clearTimeout(cursorRestoreTimer);
-    cursorRestoreTimer = null;
-  }
-  if (cursorFollowTimer) {
-    clearInterval(cursorFollowTimer);
-    cursorFollowTimer = null;
-  }
-  if (!cursorFollowActive) return;
-  cursorFollowActive = false;
-  if (!orbWindow || orbWindow.isDestroyed()) return;
-  if (orbAnchorBounds) orbWindow.setBounds(orbAnchorBounds);
-  orbWindow.setIgnoreMouseEvents(false);
-  if (!orbWindow.webContents.isLoading()) orbWindow.webContents.send('orb:cursor-mode', false);
-}
-
-function followSystemCursorWithOrb(enabled) {
-  if (!orbWindow || orbWindow.isDestroyed() || !orbWindow.isVisible()) return false;
-  if (!enabled) {
-    if (cursorRestoreTimer) clearTimeout(cursorRestoreTimer);
-    cursorRestoreTimer = null;
-    return true;
-  }
-
-  if (cursorRestoreTimer) {
-    clearTimeout(cursorRestoreTimer);
-    cursorRestoreTimer = null;
-  }
-  if (cursorFollowActive) return true;
-
-  cursorFollowActive = true;
-  orbWindow.setIgnoreMouseEvents(true, { forward: true });
-  orbWindow.setBounds({ ...orbWindow.getBounds(), width: 56, height: 56 });
-  if (!orbWindow.webContents.isLoading()) orbWindow.webContents.send('orb:cursor-mode', true);
-  const positionAtCursor = () => {
-    if (!cursorFollowActive || !orbWindow || orbWindow.isDestroyed() || !orbWindow.isVisible()) return;
-    const point = screen.getCursorScreenPoint();
-    // The pointer tip in the compact orb graphic is about (23, 20) DIP from
-    // its top-left. Align that tip to the real Windows cursor position.
-    orbWindow.setPosition(Math.round(point.x - 23), Math.round(point.y - 20));
-  };
-  positionAtCursor();
-  cursorFollowTimer = setInterval(positionAtCursor, 16);
-  return true;
-}
-
 function closeOrbWindow() {
-  stopOrbCursorFollow();
   if (orbWindow && !orbWindow.isDestroyed()) {
     orbWindow.close();
   }
@@ -168,7 +113,6 @@ module.exports = {
   closeOrbWindow,
   moveOrbWindow,
   toggleOrbWindow,
-  updateOrbState,
-  followSystemCursorWithOrb
+  updateOrbState
 };
 

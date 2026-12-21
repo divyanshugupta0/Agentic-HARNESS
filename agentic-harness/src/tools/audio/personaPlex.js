@@ -68,10 +68,17 @@ const KOKORO_SCRIPT = unpackedKokoroScript && fs.existsSync(unpackedKokoroScript
   ? unpackedKokoroScript
   : path.join(__dirname, 'local_kokoro_tts.py');
 
+const unpackedEdgeScript = process.resourcesPath
+  ? path.join(process.resourcesPath, 'app.asar.unpacked', 'src', 'tools', 'audio', 'synthesize_neural.py')
+  : null;
+const EDGE_TTS_SCRIPT = unpackedEdgeScript && fs.existsSync(unpackedEdgeScript)
+  ? unpackedEdgeScript
+  : path.join(__dirname, 'synthesize_neural.py');
+
 let kokoroProc = null;
 let kokoroBuffer = '';
 let kokoroPendingResolve = null;
-let kokoroUnavailable = false;
+let kokoroRetryAfter = 0;
 let kokoroQueue = Promise.resolve();
 
 function resetKokoroWorker() {
@@ -88,7 +95,7 @@ function resetKokoroWorker() {
 }
 
 function ensureKokoroWorker() {
-  if (kokoroUnavailable || !fs.existsSync(KOKORO_SCRIPT)) {
+  if (!fs.existsSync(KOKORO_SCRIPT) || Date.now() < kokoroRetryAfter) {
     return Promise.reject(new Error('Kokoro TTS worker unavailable'));
   }
   if (kokoroProc && !kokoroProc.killed && kokoroProc.exitCode === null) {
@@ -106,6 +113,7 @@ function ensureKokoroWorker() {
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
+        kokoroRetryAfter = Date.now() + 60000;
         resetKokoroWorker();
         reject(new Error('Kokoro TTS startup timed out'));
       }
@@ -127,7 +135,7 @@ function ensureKokoroWorker() {
         if (parsed.ready === false && !settled) {
           settled = true;
           clearTimeout(timer);
-          kokoroUnavailable = true;
+          kokoroRetryAfter = Date.now() + 60000;
           resetKokoroWorker();
           reject(new Error(parsed.error || 'Kokoro unavailable'));
           return;
@@ -135,6 +143,7 @@ function ensureKokoroWorker() {
         if (parsed.ready && !settled) {
           settled = true;
           clearTimeout(timer);
+          kokoroRetryAfter = 0;
           resolve(proc);
           continue;
         }
@@ -147,7 +156,7 @@ function ensureKokoroWorker() {
     });
     proc.on('error', (err) => {
       clearTimeout(timer);
-      kokoroUnavailable = true;
+      kokoroRetryAfter = Date.now() + 60000;
       if (!settled) {
         settled = true;
         reject(err);
@@ -187,6 +196,43 @@ function synthesizeWithKokoro(text, voice, speed = 1.0) {
   return next;
 }
 
+function synthesizeWithEdgeTts(text, voice, speed = 1.0) {
+  if (!fs.existsSync(EDGE_TTS_SCRIPT)) {
+    return Promise.resolve({ ok: false, error: 'Edge TTS script missing' });
+  }
+  return new Promise((resolve) => {
+    const pythonCmd = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    const resolvedVoice = resolveVoiceForText(text, voice);
+    const pct = Math.round((Math.max(0.5, Math.min(2.0, Number(speed) || 1.0)) - 1.0) * 100);
+    const rateArg = `${pct >= 0 ? '+' : ''}${pct}%`;
+    const proc = spawn(pythonCmd, ['-u', EDGE_TTS_SCRIPT, '--text', String(text || ''), '--voice', resolvedVoice, '--rate', rateArg, '--base64'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      try { proc.kill(); } catch (_) {}
+      resolve({ ok: false, error: 'Edge TTS timed out' });
+    }, 20000);
+    proc.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+    proc.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ ok: false, error: err?.message || 'Edge TTS spawn error' });
+    });
+    proc.on('exit', (code) => {
+      clearTimeout(timer);
+      const match = stdout.match(/BASE64:([A-Za-z0-9+/=]+)/);
+      if (code === 0 && match && match[1]) {
+        resolve({ ok: true, audioBase64: match[1], mimeType: 'audio/mp3', voice: resolvedVoice });
+      } else {
+        resolve({ ok: false, error: stderr.trim() || `Edge TTS exited (${code})` });
+      }
+    });
+  });
+}
+
 class KyutaiPocketTTSEngine {
   constructor(options = {}) {
     this.options = options;
@@ -208,26 +254,50 @@ class KyutaiPocketTTSEngine {
   async synthesize(text, voiceOptions = {}) {
     const requestedVoice = voiceOptions.voice || this.defaultVoice;
     const speed = Number.isFinite(Number(voiceOptions.rate)) ? Number(voiceOptions.rate) : 1.0;
-    if (kokoroUnavailable) {
-      return { success: false, audioBase64: null, voice: requestedVoice, engine: 'kokoro-82m-onnx', error: 'Local Kokoro TTS is unavailable' };
-    }
-    try {
-      const result = await synthesizeWithKokoro(text, requestedVoice, speed);
-      if (!result?.ok || !result.audioBase64) {
-        return { success: false, audioBase64: null, voice: requestedVoice, engine: 'kokoro-82m-onnx', error: result?.error || 'Local Kokoro TTS synthesis failed' };
+    let kokoroError = null;
+    if (Date.now() >= kokoroRetryAfter) {
+      try {
+        const result = await synthesizeWithKokoro(text, requestedVoice, speed);
+        if (result?.ok && result.audioBase64) {
+          return {
+            success: true,
+            audioBase64: result.audioBase64,
+            mimeType: result.mimeType || 'audio/wav',
+            voice: result.voice || requestedVoice,
+            engine: 'kokoro-82m-onnx',
+            architecture: this.architecture,
+            hardware: 'CPU-ONNX'
+          };
+        }
+        kokoroError = result?.error || 'Local Kokoro TTS synthesis failed';
+      } catch (error) {
+        kokoroError = error?.message || 'Local Kokoro TTS synthesis failed';
       }
+    } else {
+      kokoroError = 'Local Kokoro TTS cooling down';
+    }
+
+    // Fallback to Edge Neural TTS when Kokoro is unavailable or fails
+    const edgeResult = await synthesizeWithEdgeTts(text, requestedVoice, speed);
+    if (edgeResult?.ok && edgeResult.audioBase64) {
       return {
         success: true,
-        audioBase64: result.audioBase64,
-        mimeType: result.mimeType || 'audio/wav',
-        voice: result.voice || requestedVoice,
-        engine: 'kokoro-82m-onnx',
-        architecture: this.architecture,
-        hardware: 'CPU-ONNX'
+        audioBase64: edgeResult.audioBase64,
+        mimeType: edgeResult.mimeType || 'audio/mp3',
+        voice: edgeResult.voice || requestedVoice,
+        engine: 'edge-neural-tts',
+        architecture: 'Microsoft Edge Neural TTS (Fallback)',
+        hardware: 'Cloud'
       };
-    } catch (error) {
-      return { success: false, audioBase64: null, voice: requestedVoice, engine: 'kokoro-82m-onnx', error: error?.message || 'Local Kokoro TTS synthesis failed' };
     }
+
+    return {
+      success: false,
+      audioBase64: null,
+      voice: requestedVoice,
+      engine: 'kokoro-82m-onnx',
+      error: kokoroError || edgeResult?.error || 'TTS synthesis failed'
+    };
   }
 }
 

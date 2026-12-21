@@ -15,7 +15,10 @@ import { audioConfigService } from '../../services/audioConfigService';
 import { useChat } from '../../hooks/useChat';
 import { providerService } from '../../services/providerService';
 import { fileService } from '../../services/fileService';
-import { buildToolSystemPrompt, parseToolCalls, stripToolCallBlocks } from '../../utils/toolLoop';
+import { buildProgressiveToolSystemPrompt, parseToolCalls, processProgressiveToolCall, stripToolCallBlocks } from '../../utils/toolLoop';
+import { formatDisplayValue } from '../../utils/displayFormatters.js';
+import { encodePcmWavBase64 } from '../../utils/audioEncoding.js';
+import { DEFAULT_ACTIVE_TOOLS } from '../../constants/tools.js';
 import { LiquidOrbVisualizer } from './LiquidOrbVisualizer';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
@@ -28,6 +31,36 @@ function cleanSpeechText(text) {
     .replace(/[*_`#>~]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value < 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let size = value;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return `${size.toFixed(unit > 0 ? 1 : 0)} ${units[unit]}`;
+}
+
+function whisperProgressText(progress) {
+  const model = String(progress?.model || 'local').toUpperCase();
+  if (progress?.stage === 'installing-runtime') return `Installing the local Whisper runtime for ${model}...`;
+  if (progress?.stage === 'checking-model') return `Checking the local Whisper ${model} model...`;
+  if (progress?.stage === 'downloading') {
+    const file = String(progress.file || 'model files').split(/[\\/]/).pop();
+    const total = Number(progress.total);
+    const downloaded = Number(progress.downloaded);
+    const hasTotal = Number.isFinite(total) && total > 0 && Number.isFinite(downloaded);
+    const percent = hasTotal ? ` - ${Math.min(100, Math.floor(downloaded / total * 100))}%` : '';
+    const remaining = hasTotal ? ` (${formatBytes(Math.max(0, total - downloaded))} left in ${file})` : '';
+    return `Downloading local Whisper ${model}: ${file}${percent}${remaining}`;
+  }
+  if (progress?.stage === 'error') return `Local Whisper setup failed: ${progress.message || 'unknown error'}`;
+  return '';
 }
 
 function isLikelySpeechEcho(transcript, spokenText) {
@@ -134,10 +167,19 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
   const ttsFallbackTimerRef = useRef(null);
   const liveAssistMsgIdRef = useRef(null);
   const resetVadRef = useRef(null);
+  const audioFrameWatchdogRef = useRef(null);
   const agentStatusRef = useRef(agentStatus);
   const voiceCommandQueueRef = useRef([]);
   const voiceQueueBusyRef = useRef(false);
   const voiceQueueEpochRef = useRef(0);
+
+  useEffect(() => api.on('audio:whisper-progress', (progress) => {
+    const status = whisperProgressText(progress);
+    setCaption(status);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: status } }));
+    }
+  }), []);
 
   useEffect(() => {
     activeToolsRef.current = activeTools;
@@ -193,9 +235,9 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
             if (signal?.aborted) {
               return { cancelled: true, answers };
             }
-            const qText = q?.question || q?.prompt || q?.label || 'Please clarify.';
+            const qText = formatDisplayValue(q?.question || q?.prompt || q?.label || 'Please clarify.');
             const opts = Array.isArray(q?.options)
-              ? q.options.map((o) => (typeof o === 'string' ? o : o.label || o.value || String(o)))
+              ? q.options.map((o) => (typeof o === 'string' ? o : formatDisplayValue(o.label || o.value || o)))
               : [];
             const optSuffix = opts.length > 0
               ? ` Options: ${opts.join(', ')}.`
@@ -319,153 +361,25 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     return () => clearInterval(timerRef.current);
   }, [isActive]);
 
-  const encodePcmWavBase64 = (floatChunks, inputSampleRate) => {
-    let totalLen = 0;
-    for (const c of floatChunks) totalLen += c.length;
-    if (totalLen === 0) return '';
-
-    const merged = new Float32Array(totalLen);
-    let offset = 0;
-    for (const c of floatChunks) {
-      merged.set(c, offset);
-      offset += c.length;
-    }
-
-    const targetRate = 16000;
-    let samples = merged;
-    if (inputSampleRate && inputSampleRate !== targetRate) {
-      const ratio = inputSampleRate / targetRate;
-      const outLen = Math.max(1, Math.floor(merged.length / ratio));
-      samples = new Float32Array(outLen);
-      for (let i = 0; i < outLen; i++) {
-        const start = Math.floor(i * ratio);
-        const end = Math.min(merged.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
-        let sum = 0;
-        for (let j = start; j < end; j++) sum += merged[j];
-        samples[i] = sum / (end - start);
-      }
-    }
-
-    // Remove DC offset and peak-normalize quiet laptop mics for clear speech recognition
-    let mean = 0;
-    for (let i = 0; i < samples.length; i++) {
-      mean += samples[i];
-    }
-    mean /= Math.max(1, samples.length);
-    let peak = 0;
-    for (let i = 0; i < samples.length; i++) {
-      samples[i] -= mean;
-      const a = Math.abs(samples[i]);
-      if (a > peak) peak = a;
-    }
-    if (peak > 0.004) {
-      const gain = Math.min(14, 0.85 / peak);
-      if (gain > 1.05) {
-        for (let i = 0; i < samples.length; i++) {
-          samples[i] *= gain;
-        }
-      }
-    }
-
-    const buffer = new ArrayBuffer(44 + samples.length * 2);
-    const view = new DataView(buffer);
-    const writeStr = (pos, str) => {
-      for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
-    };
-
-    writeStr(0, 'RIFF');
-    view.setUint32(4, 36 + samples.length * 2, true);
-    writeStr(8, 'WAVE');
-    writeStr(12, 'fmt ');
-    view.setUint32(16, 16, true); // PCM chunk size
-    view.setUint16(20, 1, true); // PCM format
-    view.setUint16(22, 1, true); // Mono
-    view.setUint32(24, targetRate, true);
-    view.setUint32(28, targetRate * 2, true); // byte rate
-    view.setUint16(32, 2, true); // block align
-    view.setUint16(34, 16, true); // bits per sample
-    writeStr(36, 'data');
-    view.setUint32(40, samples.length * 2, true);
-
-    let pos = 44;
-    for (let i = 0; i < samples.length; i++) {
-      const s = Math.max(-1, Math.min(1, samples[i]));
-      view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-      pos += 2;
-    }
-
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-    }
-    return btoa(binary);
-  };
-
-  const transcribeBestAvailable = async (wavBase64) => {
+  const transcribeLocally = async (wavBase64) => {
     if (!wavBase64) return { success: false, text: '' };
-
-    const configured = providerService.getConfiguredProviders();
-    const geminiProvider = configured.find((provider) =>
-      provider.type === 'gemini' && provider.status !== 'error' && providerService.getApiKey(provider.id)
-    );
-    const whisperProvider = configured.find((provider) =>
-      provider.status !== 'error' &&
-      providerService.getApiKey(provider.id) &&
-      (provider.type === 'groq' || provider.type === 'openai' ||
-        provider.baseURL?.includes('groq.com') || provider.baseURL?.includes('openai.com'))
-    );
-    const candidates = [];
-
-    if (geminiProvider) {
-      const sttModels = [
-        geminiProvider.models?.find((item) => /^gemini-2\.5-flash(?:-|$)/i.test(item.id))?.id,
-        geminiProvider.models?.find((item) => /^gemini-2\.0-flash(?:-|$)/i.test(item.id))?.id,
-        geminiProvider.models?.find((item) => /flash/i.test(item.id) && !/live/i.test(item.id))?.id,
-        'gemini-2.5-flash'
-      ].filter((model, index, models) => model && models.indexOf(model) === index);
-      for (const model of sttModels) candidates.push({ provider: geminiProvider, model });
-    }
-    if (whisperProvider) {
-      const baseURL = whisperProvider.baseURL ||
-        (whisperProvider.type === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://api.openai.com/v1');
-      candidates.push({ provider: { ...whisperProvider, baseURL }, model: whisperProvider.models?.[0]?.id });
-    }
-
-    let lastCloudError = '';
-    for (const { provider, model } of candidates) {
-      try {
-        const response = await fetch(`${API_BASE_URL}/api/audio/transcribe-whisper`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(20000),
-          body: JSON.stringify({
-            wavBase64,
-            language: audioConfigRef.current?.sttLanguage || 'auto',
-            provider: {
-              type: provider.type,
-              baseURL: provider.baseURL,
-              apiKey: providerService.getApiKey(provider.id)
-            },
-            model
-          })
-        });
-        const result = await response.json().catch(() => ({}));
-        if (response.ok && result?.success && String(result.text || '').trim()) return result;
-        lastCloudError = result?.error || `${provider.name} transcription failed (HTTP ${response.status}).`;
-      } catch (_) {
-        lastCloudError = `${provider.name} transcription request failed or timed out.`;
+    try {
+      const result = await api.send('audio:transcribe-local', {
+        wavBase64,
+        language: audioConfigRef.current?.sttLanguage || 'en',
+        model: audioConfigRef.current?.whisperModel || 'base'
+      });
+      if (!result?.success) {
+        return { success: false, text: '', error: result?.error || 'Local Whisper transcription failed.' };
       }
+      return { ...result, text: String(result.text || '').trim() };
+    } catch (error) {
+      return {
+        success: false,
+        text: '',
+        error: error?.message || 'Unable to start local Whisper transcription.'
+      };
     }
-
-    return {
-      success: false,
-      text: '',
-      error: candidates.length
-        ? `${lastCloudError || 'Cloud speech recognition failed.'} Check the provider configuration and try again.`
-        : 'No cloud speech recognition provider is configured. Add a Gemini, OpenAI, or Groq provider first.'
-    };
   };
 
   const refreshAudioDevices = async () => {
@@ -482,9 +396,14 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
   const teardownWebAudio = () => {
     finishCaptureRef.current = null;
+    if (audioFrameWatchdogRef.current) {
+      clearTimeout(audioFrameWatchdogRef.current);
+      audioFrameWatchdogRef.current = null;
+    }
     if (processorNodeRef.current) {
       try {
-        processorNodeRef.current.onaudioprocess = null;
+        processorNodeRef.current.port.onmessage = null;
+        processorNodeRef.current.port.close();
         processorNodeRef.current.disconnect();
       } catch (_) { }
       processorNodeRef.current = null;
@@ -565,7 +484,47 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       lowpass.frequency.value = 7500;
       lowpass.Q.value = 0.707;
 
-      const processor = ctx.createScriptProcessor(4096, 1, 1);
+      if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+        throw new Error('AudioWorklet microphone capture is unavailable. Update OpenAnchor and restart it.');
+      }
+      const workletCode = `class OpenAnchorCaptureProcessor extends AudioWorkletProcessor {
+        constructor() { super(); this.frame = new Float32Array(4096); this.offset = 0; }
+        process(inputs, outputs) {
+          const input = inputs[0] && inputs[0][0];
+          const output = outputs[0] && outputs[0][0];
+          if (output) { if (input) output.set(input); else output.fill(0); }
+          if (input) {
+            let sourceOffset = 0;
+            while (sourceOffset < input.length) {
+              const count = Math.min(input.length - sourceOffset, this.frame.length - this.offset);
+              this.frame.set(input.subarray(sourceOffset, sourceOffset + count), this.offset);
+              sourceOffset += count;
+              this.offset += count;
+              if (this.offset === this.frame.length) {
+                const completedFrame = this.frame;
+                this.frame = new Float32Array(4096);
+                this.offset = 0;
+                this.port.postMessage(completedFrame, [completedFrame.buffer]);
+              }
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('openanchor-capture-processor', OpenAnchorCaptureProcessor);`;
+      const workletUrl = URL.createObjectURL(new Blob([workletCode], { type: 'application/javascript' }));
+      try {
+        await ctx.audioWorklet.addModule(workletUrl);
+      } finally {
+        URL.revokeObjectURL(workletUrl);
+      }
+      const processor = new AudioWorkletNode(ctx, 'openanchor-capture-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 1,
+        channelCountMode: 'explicit',
+        outputChannelCount: [1]
+      });
       // Tiny non-zero gain ensures Chromium continuously pulls mic frames without audible echo
       const silentGain = ctx.createGain();
       silentGain.gain.value = 0.00001;
@@ -593,14 +552,21 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       let isFinalizing = false;
       let captureStartedWhileSpeaking = false;
       let captureStartedDuringThinking = false;
-      let noiseFloor = 0.0012;
       let consecutiveSpeechFrames = 0;
+      audioFrameWatchdogRef.current = setTimeout(() => {
+        audioFrameWatchdogRef.current = null;
+        const message = 'Microphone opened, but audio frames are not arriving. Check the selected input device and microphone permission.';
+        setCaption(message);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: message } }));
+        }
+        api.send('orb:state', { phase: 'error', statusText: 'MIC NO DATA' }).catch(() => { });
+      }, 2500);
 
       resetVadRef.current = () => {
         if (isCapturing || isFinalizing) {
           return;
         }
-        noiseFloor = 0.0012;
         consecutiveSpeechFrames = 0;
         isCapturing = false;
         capturedChunks = [];
@@ -613,49 +579,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       };
 
       // Classify whether a frame is likely human vocal speech rather than music/noise
-      const isHumanSpeechFrame = (samples, sampleRate, rms) => {
+      const getSpeechEnergyThreshold = () => {
         const sens = audioConfigRef.current?.vadSensitivity || 'medium';
-        const baseFloor = sens === 'high' ? 0.0035 : sens === 'low' ? 0.012 : 0.006;
-        const mult = sens === 'high' ? 2.0 : sens === 'low' ? 3.0 : 2.4;
-        const dynamicThreshold = Math.max(baseFloor, noiseFloor * mult);
-        if (rms <= dynamicThreshold) return false;
-
-        // 1) Zero-Crossing Rate (ZCR) check: reject sub-bass/rumble (<0.012) & hiss/cymbals (>0.28)
-        let zeroCrossings = 0;
-        for (let i = 1; i < samples.length; i++) {
-          if ((samples[i - 1] >= 0 && samples[i] < 0) || (samples[i - 1] < 0 && samples[i] >= 0)) {
-            zeroCrossings++;
-          }
-        }
-        const zcr = zeroCrossings / samples.length;
-        if (zcr < 0.01 || zcr > 0.3) return false;
-
-        // 2) Normalized autocorrelation in human fundamental pitch range (75 Hz - 380 Hz)
-        const step = 4;
-        const dsLen = Math.min(512, Math.floor(samples.length / step));
-        const minLag = Math.max(2, Math.floor(sampleRate / 380 / step));
-        const maxLag = Math.min(dsLen - 2, Math.floor(sampleRate / 75 / step));
-
-        let energy = 0;
-        for (let i = 0; i < dsLen; i++) {
-          const v = samples[i * step];
-          energy += v * v;
-        }
-        if (energy <= 1e-9) return false;
-
-        let bestNormCorr = 0;
-        for (let lag = minLag; lag <= maxLag; lag++) {
-          let corr = 0;
-          for (let i = 0; i < dsLen - lag; i++) {
-            corr += samples[i * step] * samples[(i + lag) * step];
-          }
-          const norm = corr / energy;
-          if (norm > bestNormCorr) bestNormCorr = norm;
-        }
-
-        // Voiced human speech harmonic periodicity threshold
-        return bestNormCorr >= 0.22;
+        return sens === 'high' ? 0.0007 : sens === 'low' ? 0.004 : 0.0015;
       };
+
+      const isHumanSpeechFrame = (rms) => rms > getSpeechEnergyThreshold();
 
       const finalizeUtterance = async (wasManual = false) => {
         if (!isCapturing || isFinalizing) return;
@@ -671,8 +600,10 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
         if ((!wasManual && duration < 450) || chunksToProcess.length === 0) {
           captureStartedWhileSpeaking = false;
+          const message = "I didn't catch enough speech. Please try again.";
+          setCaption(message);
           if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: message } }));
           }
           isFinalizing = false;
           return;
@@ -681,24 +612,25 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         try {
           setDuplexState('THINKING');
           duplexStateRef.current = 'THINKING';
-          setUserTranscript('Transcribing...');
+          setUserTranscript('Transcribing locally...');
           if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: 'Transcribing spoken voice...' } }));
+            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: 'Transcribing locally with Whisper...' } }));
           }
           const wavB64 = encodePcmWavBase64(chunksToProcess, ctx.sampleRate);
-          const sttRes = await transcribeBestAvailable(wavB64);
+          const sttRes = await transcribeLocally(wavB64);
 
           if (!sttRes?.success) {
             setUserTranscript('');
+            const message = `Local Whisper failed: ${sttRes?.error || 'transcription failed'}`;
             if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+              window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: message } }));
             }
             const outputStillPlaying = Boolean(
               (activeAudioElRef.current && !activeAudioElRef.current.paused)
             );
             const nextState = captureStartedWhileSpeaking && outputStillPlaying ? 'SPEAKING' : 'LISTENING';
             captureStartedWhileSpeaking = false;
-            setCaption(sttRes?.error || 'Local speech recognition failed.');
+            setCaption(message);
             setDuplexState(nextState);
             duplexStateRef.current = nextState;
             resetVadRef.current?.();
@@ -733,9 +665,17 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
             duplexStateRef.current = nextState;
             setDuplexState(nextState);
             if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+              window.dispatchEvent(new CustomEvent('openanchor:voice-draft', {
+                detail: { text: isHallucination
+                  ? 'No speech was recognized. Check the mic level and selected microphone.'
+                  : 'Speech was unclear. Try again closer to the microphone.' }
+              }));
             }
-            setCaption(wasManual || isTranscriptArtifact ? "I couldn't hear a clear command. Please repeat it." : '');
+            setCaption(
+              isHallucination
+                ? "I didn't catch any speech. Check the selected microphone and try again."
+                : "I couldn't make out those words. Please speak a little closer to the microphone and try again."
+            );
             resetVadRef.current?.();
             isFinalizing = false;
             return;
@@ -760,8 +700,9 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           }
         } catch (err) {
           setUserTranscript('');
+          const message = `Voice transcription error: ${err.message || 'Unknown error'}`;
           if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: '' } }));
+            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: message } }));
           }
           const outputStillPlaying = Boolean(
             (activeAudioElRef.current && !activeAudioElRef.current.paused)
@@ -769,7 +710,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
           const nextState = captureStartedWhileSpeaking && outputStillPlaying ? 'SPEAKING' : 'LISTENING';
           captureStartedWhileSpeaking = false;
           captureStartedDuringThinking = false;
-          setCaption(`Voice transcription error: ${err.message || 'Unknown error'}`);
+          setCaption(message);
           setDuplexState(nextState);
           duplexStateRef.current = nextState;
           resetVadRef.current?.();
@@ -790,9 +731,16 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         }
       };
 
-      processor.onaudioprocess = (event) => {
+      processor.port.onmessage = (event) => {
         if (!mediaStreamRef.current) return;
-        const input = event.inputBuffer.getChannelData(0);
+        if (audioFrameWatchdogRef.current) {
+          clearTimeout(audioFrameWatchdogRef.current);
+          audioFrameWatchdogRef.current = null;
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: 'Microphone active. Speak now.' } }));
+          }
+        }
+        const input = event.data;
         const copy = new Float32Array(input.length);
         copy.set(input);
 
@@ -821,18 +769,14 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         preRoll.push(copy);
         if (preRoll.length > MAX_PRE_ROLL) preRoll.shift();
 
-        const speechDetected = isHumanSpeechFrame(copy, ctx.sampleRate, rms);
-        if (duplexStateRef.current === 'LISTENING' && !isCapturing && !speechDetected) {
-          noiseFloor = Math.min(0.015, noiseFloor * 0.95 + rms * 0.05);
-        }
-
+        const speechDetected = isHumanSpeechFrame(rms);
         if (speechDetected) {
           consecutiveSpeechFrames += 1;
         } else {
           consecutiveSpeechFrames = 0;
         }
 
-        const sustainThreshold = Math.max(0.0045, noiseFloor * 1.9);
+        const sustainThreshold = Math.max(0.0005, getSpeechEnergyThreshold() * 0.65);
         if (consecutiveSpeechFrames >= 2 || isManualRecordingRef.current) {
           if (!isCapturing && (
             duplexStateRef.current === 'LISTENING' ||
@@ -860,7 +804,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         if (isCapturing) {
           capturedChunks.push(copy);
 
-          if (!isManualRecordingRef.current && now - lastVoiceAt > 550) {
+          if (!isManualRecordingRef.current && now - lastVoiceAt > 400) {
             finalizeUtterance(false);
           } else if (now - speechStartAt > 12000) {
             finalizeUtterance(isManualRecordingRef.current);
@@ -869,7 +813,12 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       };
     } catch (err) {
       console.warn('Microphone access unavailable:', err);
-      setCaption(`Microphone unavailable: ${err.message || 'Permission denied'}`);
+      const message = `Microphone capture failed: ${err.message || 'Permission denied'}`;
+      setCaption(message);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('openanchor:voice-draft', { detail: { text: message } }));
+      }
+      api.send('orb:state', { phase: 'error', statusText: 'MIC ERROR' }).catch(() => { });
     }
   };
 
@@ -879,9 +828,11 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     setCaption('');
     setUserTranscript('');
     historyRef.current = [];
-    // Load the local neural TTS model while the user starts speaking, so its
-    // first synthesis does not pay the model startup/download cost.
-    api.send('liveAudio:warmup').catch(() => { });
+    // Load the local neural TTS & Whisper STT models while the user starts speaking,
+    // so the first utterance does not pay the model startup cost.
+    api.send('liveAudio:warmup', {
+      whisperModel: audioConfigRef.current?.whisperModel || 'base'
+    }).catch(() => { });
     try {
       const res = await api.send('liveAudio:start', {
         mode: 'live-audio-full-duplex',
@@ -919,6 +870,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       } catch (_) { }
       activeAudioElRef.current = null;
     }
+    try { window.speechSynthesis?.cancel(); } catch (_) { }
     activePlaybackResolveRef.current?.();
     activePlaybackResolveRef.current = null;
 
@@ -939,13 +891,38 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
   const reportLocalTtsUnavailable = (text, gen = speechGenRef.current, keepDuplexState = false) => {
     if (gen !== speechGenRef.current) return Promise.resolve();
-    lastSpokenTextRef.current = String(text || '');
+    const spoken = String(text || '');
+    lastSpokenTextRef.current = spoken;
     if (ttsFallbackTimerRef.current) {
       clearTimeout(ttsFallbackTimerRef.current);
       ttsFallbackTimerRef.current = null;
     }
+    if (typeof window !== 'undefined' && window.speechSynthesis && spoken.trim()) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(spoken);
+        utter.rate = Number(audioConfigRef.current?.speechRate) || 1.0;
+        return new Promise((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            if (gen === speechGenRef.current && !keepDuplexState) {
+              duplexStateRef.current = 'LISTENING';
+              setDuplexState('LISTENING');
+              resetVadRef.current?.();
+            }
+            resolve();
+          };
+          utter.onend = done;
+          utter.onerror = done;
+          setTimeout(done, Math.min(30000, Math.max(4000, spoken.length * 120)));
+          window.speechSynthesis.speak(utter);
+        });
+      } catch (_) {}
+    }
     if (gen === speechGenRef.current) {
-      setCaption('Local Kokoro voice is unavailable.');
+      setCaption('Voice synthesis is unavailable.');
       if (!keepDuplexState) {
         duplexStateRef.current = 'LISTENING';
         setDuplexState('LISTENING');
@@ -1040,6 +1017,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         } catch (_) { }
         activeAudioElRef.current = null;
       }
+      try { window.speechSynthesis?.cancel(); } catch (_) { }
       activePlaybackResolveRef.current?.();
       activePlaybackResolveRef.current = null;
 
@@ -1164,6 +1142,14 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       // Route through ChatContext.sendMessage so user transcript, assistant reply,
       // and all tool/work execution blocks are recorded in the active chat UI.
       const assistantMsg = await sendMessageRef.current(cleanText, { onAssistantText: acceptAssistantText });
+      if (!assistantMsg) {
+        setUserTranscript(cleanText);
+        setCaption(`I heard: “${cleanText}”. Chat did not start; check whether another task is still running, then try Send again.`);
+        duplexStateRef.current = 'LISTENING';
+        setDuplexState('LISTENING');
+        resetVadRef.current?.();
+        return;
+      }
       const reply = String(assistantMsg?.content || '').trim();
 
       if (!reply || audioConfigRef.current?.autoSpeakReplies === false) {
@@ -1284,7 +1270,10 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
     const userContent = cleanText || 'Listen to the user audio and respond naturally.';
     const nextHistory = [...historyRef.current, { role: 'user', content: userContent }].slice(-10);
     const activeProject = fileService.getProjectRoot();
-    const baseToolPrompt = buildToolSystemPrompt(activeToolsRef.current || [], activeProject, userContent);
+    const enabledVoiceTools = Array.isArray(activeToolsRef.current) && activeToolsRef.current.length > 0
+      ? activeToolsRef.current
+      : DEFAULT_ACTIVE_TOOLS;
+    const baseToolPrompt = buildProgressiveToolSystemPrompt(enabledVoiceTools, activeProject, userContent);
     const liveVoiceInstruction =
       'You are in Live Voice Mode. The user may speak English, Hindi, or mixed Hindi-English (Hinglish). Respond directly and concisely in the language they used. Do not print a transcript, transcription label, or language description. If the user asks for a desktop action, use the available tools and keep narration to a minimum.';
     const loopMessages = [
@@ -1299,6 +1288,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
       const assistMsgId = `msg-voice-assist-${Date.now()}`;
       liveAssistMsgIdRef.current = assistMsgId;
       let finalReply = '';
+      const discoveredTools = new Set();
       for (let turn = 0; turn < 6; turn += 1) {
         if (abortController.signal.aborted) return;
 
@@ -1365,6 +1355,7 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
         }
 
         const calls = parseToolCalls(turnRawText);
+        const discoveredAtTurnStart = new Set(discoveredTools);
         if (calls.length === 0) {
           let cleaned = stripToolCallBlocks(turnRawText.replace(/<think>[\s\S]*?<\/think>/gi, '')).trim();
           finalReply = cleaned;
@@ -1373,6 +1364,17 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
 
         const results = [];
         for (const tc of calls) {
+          const toolAccess = processProgressiveToolCall(
+            tc,
+            enabledVoiceTools,
+            discoveredTools,
+            discoveredAtTurnStart
+          );
+          if (toolAccess.handled) {
+            results.push(toolAccess.result);
+            continue;
+          }
+
           if (tc.tool === 'questionTool') {
             const p = tc.params;
             let rawQs = [];
@@ -1395,9 +1397,9 @@ export function LiveAudioOverlay({ isOpen, onClose }) {
             for (const rawQ of rawQs) {
               if (abortController.signal.aborted) break;
               const qObj = typeof rawQ === 'string' ? { question: rawQ } : (rawQ || {});
-              const qText = qObj.question || qObj.prompt || qObj.label || 'Please clarify.';
+              const qText = formatDisplayValue(qObj.question || qObj.prompt || qObj.label || 'Please clarify.');
               const opts = Array.isArray(qObj.options)
-                ? qObj.options.map((o) => (typeof o === 'string' ? o : o.label || o.value || String(o)))
+                ? qObj.options.map((o) => (typeof o === 'string' ? o : formatDisplayValue(o.label || o.value || o)))
                 : [];
               const optSuffix = opts.length > 0
                 ? ` Options: ${opts.join(', ')}.`

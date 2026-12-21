@@ -1,9 +1,10 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { chatService } from '../services/chatService';
 import { api } from '../services/api';
 import { providerService } from '../services/providerService';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools';
+import { formatExecutionStep } from '../utils/displayFormatters.js';
 
 const ChatContext = createContext(null);
 
@@ -20,7 +21,15 @@ export function ChatProvider({ children }) {
   });
   const activeTools = DEFAULT_ACTIVE_TOOLS;
   const [agentStatus, setAgentStatus] = useState('idle'); // 'idle' | 'running' | 'paused' | 'stopped'
+  const agentStatusRef = useRef(agentStatus);
+  agentStatusRef.current = agentStatus;
   const [searchQuery, setSearchQuery] = useState('');
+
+  const updateAgentStatus = useCallback((status) => {
+    agentStatusRef.current = status;
+    setAgentStatus(status);
+  }, []);
+  const steerAgent = useCallback((content) => chatService.steerActiveRun(content), []);
 
   const activeConversation = conversations.find((c) => c.id === activeConversationId) || null;
 
@@ -45,12 +54,9 @@ export function ChatProvider({ children }) {
     const unsubLog = api.on('agent:log', (msg) => {
       console.log('[Agent Log]', msg);
     });
-    const unsubResult = api.on('agent:result', () => {
-      setAgentStatus('idle');
-    });
     const unsubPipStop = api.on('pip:stop-agent', () => {
       chatService.abortActiveRun();
-      setAgentStatus('stopped');
+      updateAgentStatus('stopped');
       api.send('agent:stop').catch(() => { });
     });
     const unsubPipPrompt = api.on('pip:send-prompt', (text) => {
@@ -67,6 +73,10 @@ export function ChatProvider({ children }) {
         });
         return;
       }
+      if (agentStatusRef.current === 'running' || agentStatusRef.current === 'paused') {
+        steerAgent(clean);
+        return;
+      }
       sendMessage(clean);
     });
 
@@ -78,12 +88,11 @@ export function ChatProvider({ children }) {
 
     return () => {
       if (typeof unsubLog === 'function') unsubLog();
-      if (typeof unsubResult === 'function') unsubResult();
       if (typeof unsubPipStop === 'function') unsubPipStop();
       if (typeof unsubPipPrompt === 'function') unsubPipPrompt();
       if (typeof unsubOrbWake === 'function') unsubOrbWake();
     };
-  }, []);
+  }, [updateAgentStatus, steerAgent]);
 
   // Sync live running chat state to Electron PiP window
   const lastAssistantMsg = [...(activeConversation?.messages || [])]
@@ -113,7 +122,9 @@ export function ChatProvider({ children }) {
     const rawContent = lastAssistantMsg?.content || '';
     const rawThinking = lastAssistantMsg?.thinking || '';
     const tokens = Math.max(0, Math.round((rawContent.length + rawThinking.length) / 4));
+    const liveToolOutput = running && lastBlock?.type === 'tool' ? lastBlock.result || '' : '';
     const previewText =
+      liveToolOutput.slice(-600) ||
       rawContent.slice(-600) ||
       rawThinking.slice(-400) ||
       (running ? 'Starting agent loop...' : '');
@@ -124,7 +135,7 @@ export function ChatProvider({ children }) {
       phase,
       statusText,
       previewText,
-      steps: (lastAssistantMsg?.executionSteps || []).slice(-4),
+      steps: (lastAssistantMsg?.executionSteps || []).slice(-4).map(formatExecutionStep),
       tokens,
       hasQuestion,
       questionPrompt: lastAssistantMsg?.questionRequest?.questions?.[0]?.question || '',
@@ -153,7 +164,8 @@ export function ChatProvider({ children }) {
     lastAssistantMsg?.executionSteps?.length,
     lastAssistantMsg?.questionRequest?.id,
     lastAssistantMsg?.questionRequest?.status,
-    lastBlock?.label
+    lastBlock?.label,
+    lastBlock?.result
   ]);
 
   const selectConversation = (id) => {
@@ -171,7 +183,7 @@ export function ChatProvider({ children }) {
   const deleteConversation = (id) => {
     if (id === activeConversationId && agentStatus === 'running') {
       chatService.abortActiveRun();
-      setAgentStatus('idle');
+      updateAgentStatus('idle');
     }
     chatService.deleteConversation(id);
     setConversations([...chatService.getConversations()]);
@@ -227,9 +239,9 @@ export function ChatProvider({ children }) {
   const sendMessage = async (content, attachments = {}) => {
     const hasImages = Array.isArray(attachments?.images) && attachments.images.length > 0;
     const hasFiles = Array.isArray(attachments?.files) && attachments.files.length > 0;
-    if ((!content.trim() && !hasImages && !hasFiles) || agentStatus === 'running') return;
+    if ((!content.trim() && !hasImages && !hasFiles) || agentStatusRef.current === 'running') return;
 
-    setAgentStatus('running');
+    updateAgentStatus('running');
     try {
       const result = await chatService.sendMessage(content, {
         modelId: selectedModel,
@@ -247,7 +259,7 @@ export function ChatProvider({ children }) {
       console.error('Error in agent execution:', err);
       return null;
     } finally {
-      setAgentStatus('idle');
+      updateAgentStatus('idle');
       setConversations([...chatService.getConversations()]);
       setActiveConversationId(chatService.getActiveConversation()?.id || null);
     }
@@ -255,17 +267,17 @@ export function ChatProvider({ children }) {
 
   const stopAgent = async () => {
     chatService.abortActiveRun();
-    setAgentStatus('stopped');
+    updateAgentStatus('stopped');
     await api.send('agent:stop').catch(() => { });
   };
 
   const pauseAgent = async () => {
-    setAgentStatus('paused');
+    updateAgentStatus('paused');
     await api.send('agent:pause');
   };
 
   const resumeAgent = async () => {
-    setAgentStatus('running');
+    updateAgentStatus('running');
     await api.send('agent:resume');
   };
 
@@ -280,6 +292,7 @@ export function ChatProvider({ children }) {
         activeTools,
         agentStatus,
         sendMessage,
+        steerAgent,
         stopAgent,
         pauseAgent,
         resumeAgent,

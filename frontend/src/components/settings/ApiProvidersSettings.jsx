@@ -43,7 +43,8 @@ export function ApiProvidersSettings() {
     setSelectedTemplateType(templateType || 'anthropic');
     const t = PROVIDER_TEMPLATES.find((x) => x.type === templateType) || PROVIDER_TEMPLATES[0];
     setCustomBaseURL(t.defaultBaseURL);
-    setCustomName(t.type === 'custom' ? '' : t.name);
+    const sameTypeCount = providerService.getConfiguredProviders().filter((provider) => provider.type === t.type).length;
+    setCustomName(t.type === 'custom' ? '' : sameTypeCount ? `${t.name} ${sameTypeCount + 1}` : t.name);
     setCustomModelsInput('');
     setApiKeyInput('');
     setFormError('');
@@ -433,7 +434,7 @@ export function ApiProvidersSettings() {
         <h3 className="api-providers-settings__section-heading">Built-in &amp; Custom Providers</h3>
         <div className="api-providers-settings__catalog">
           {PROVIDER_TEMPLATES.map((tpl) => {
-            const isAlreadyConnected = !tpl.isCustom && providers.some((p) => p.type === tpl.type);
+            const hasConnectedProvider = providers.some((p) => p.type === tpl.type);
 
             return (
               <div key={tpl.type} className="api-provider-catalog-card">
@@ -445,19 +446,13 @@ export function ApiProvidersSettings() {
                   <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                     {tpl.isCustom ? 'Custom Endpoint' : `${tpl.models.length} Models`}
                   </span>
-                  {isAlreadyConnected ? (
-                    <span style={{ fontSize: '11px', color: 'var(--status-success)', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <Check size={12} /> Active
-                    </span>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleStartAdd(tpl.type)}
-                    >
-                      {tpl.isCustom ? 'Add Custom' : 'Connect'}
-                    </Button>
-                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => handleStartAdd(tpl.type)}
+                  >
+                    {tpl.isCustom ? 'Add Custom' : hasConnectedProvider ? 'Add Another' : 'Connect'}
+                  </Button>
                 </div>
               </div>
             );

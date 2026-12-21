@@ -1128,6 +1128,14 @@
   box-shadow: var(--shadow-glow);
 }
 
+.prompt-composer__box--recording {
+  animation: promptRecordingPulse 1.4s ease-in-out infinite;
+}
+
+.prompt-composer__input-area {
+  position: relative;
+}
+
 .prompt-composer__textarea {
   width: 100%;
   min-height: 44px;
@@ -1140,6 +1148,74 @@
   border: none;
   outline: none;
   box-shadow: none;
+}
+
+.prompt-composer__textarea--recording {
+  color: transparent;
+  caret-color: transparent;
+}
+
+.prompt-composer__recording-wave {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--accent-cyan);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.prompt-composer__recording-bars {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 28px;
+}
+
+.prompt-composer__recording-bars span {
+  width: 3px;
+  height: 20px;
+  border-radius: 999px;
+  background: currentColor;
+  transform: scaleY(0.3);
+  animation: promptRecordingWave 900ms ease-in-out infinite alternate;
+  animation-delay: calc(var(--wave-index) * -65ms);
+}
+
+.prompt-composer__recording-spinner {
+  animation: promptRecordingSpin 1s linear infinite;
+}
+
+@keyframes promptRecordingWave {
+  from { transform: scaleY(0.25); }
+  to { transform: scaleY(1); }
+}
+
+@keyframes promptRecordingPulse {
+  0%, 100% {
+    border-color: var(--border-default);
+    box-shadow: var(--shadow-md);
+  }
+  50% {
+    border-color: var(--accent-cyan);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-cyan) 18%, transparent);
+  }
+}
+
+@keyframes promptRecordingSpin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-composer__box--recording,
+  .prompt-composer__recording-bars span,
+  .prompt-composer__recording-spinner {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
 }
 
 .prompt-composer__textarea:focus,
@@ -2854,6 +2930,19 @@
   background-color: #34d399;
 }
 
+.concept-map-node__dot--pending {
+  background-color: var(--text-muted);
+}
+
+.concept-map-node__dot--queued {
+  background-color: #f59e0b;
+}
+
+.concept-map-node__dot--blocked,
+.concept-map-node__dot--cancelled {
+  background-color: #f43f5e;
+}
+
 .concept-map-node__dot--error {
   background-color: #f43f5e;
 }
@@ -2952,6 +3041,28 @@
   border-color: rgba(52, 211, 153, 0.4);
 }
 
+.subagent-dock-chip--queued {
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.subagent-dock-chip--blocked,
+.subagent-dock-chip--cancelled {
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.subagent-dock-chip__label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-dock-chip__status {
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: capitalize;
+}
+
 .subagent-dock-bar__map-btn {
   display: inline-flex;
   align-items: center;
@@ -2971,6 +3082,78 @@
 .subagent-dock-bar__map-btn:hover {
   border-color: var(--accent-blue);
   color: var(--text-primary);
+}
+
+.task-plan {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-secondary);
+}
+
+.task-plan__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.task-plan__header h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.task-plan__header > span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.task-plan__list {
+  display: grid;
+  gap: 6px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.task-plan__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-tertiary);
+}
+
+.task-plan__description {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.task-plan__description strong,
+.task-plan__description span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-plan__description strong {
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.task-plan__description span {
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 /* Interactive Questioning Card (Claude Code / Codex style) */

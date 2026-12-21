@@ -235,33 +235,41 @@
   background-color: #10b981;
 }
 
-.status-badge--idle {
+.status-badge--idle,
+.status-badge--pending {
   background-color: var(--bg-tertiary);
   color: var(--text-secondary);
   border: 1px solid var(--border-default);
 }
 
-.status-badge--idle .status-badge__dot {
+.status-badge--idle .status-badge__dot,
+.status-badge--pending .status-badge__dot {
   background-color: var(--text-muted);
 }
 
-.status-badge--paused {
+.status-badge--paused,
+.status-badge--queued {
   background-color: rgba(245, 158, 11, 0.14);
   color: #f59e0b;
   border: 1px solid rgba(245, 158, 11, 0.3);
 }
 
-.status-badge--paused .status-badge__dot {
+.status-badge--paused .status-badge__dot,
+.status-badge--queued .status-badge__dot {
   background-color: #f59e0b;
 }
 
-.status-badge--stopped {
+.status-badge--stopped,
+.status-badge--blocked,
+.status-badge--cancelled {
   background-color: rgba(244, 63, 94, 0.14);
   color: #f43f5e;
   border: 1px solid rgba(244, 63, 94, 0.3);
 }
 
-.status-badge--stopped .status-badge__dot {
+.status-badge--stopped .status-badge__dot,
+.status-badge--blocked .status-badge__dot,
+.status-badge--cancelled .status-badge__dot {
   background-color: #f43f5e;
 }
 

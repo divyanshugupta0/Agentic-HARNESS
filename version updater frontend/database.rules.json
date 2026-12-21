@@ -17,6 +17,19 @@
         ".read": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
         ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true"
       }
+    },
+    "skills": {
+      "active": {
+        ".read": true,
+        ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
+        "$skillId": {
+          ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'toolCategories', 'publishedAt', 'publishedBy']) && newData.child('id').val() === $skillId"
+        }
+      },
+      "versions": {
+        ".read": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
+        ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true"
+      }
     }
   }
 }

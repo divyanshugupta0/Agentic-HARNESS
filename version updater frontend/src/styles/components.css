@@ -1305,6 +1305,137 @@ pre.code-block {
   line-height: 1.55;
 }
 
+.skills-publish-note {
+  justify-content: flex-start;
+  background-color: var(--brand-violet-soft);
+  border-color: rgba(139, 92, 246, 0.22);
+}
+
+.skills-note-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border: 1px solid rgba(139, 92, 246, 0.36);
+  border-radius: 50%;
+  color: var(--brand-violet);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.skills-category-fieldset {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skills-category-fieldset legend {
+  padding: 0 6px;
+}
+
+.skills-category-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.skills-category-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-soft);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.skills-category-option input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--brand-violet);
+}
+
+.skills-publish-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.skills-empty-state {
+  min-height: 110px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  padding: 24px;
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: 13px;
+}
+
+.skills-empty-state strong {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.skills-error-state {
+  color: var(--status-error);
+}
+
+.skills-manifest-meta {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.skills-manifest-description {
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.skills-category-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.skills-instructions-details {
+  border-top: 1px solid var(--border-default);
+  padding-top: 10px;
+}
+
+.skills-instructions-details summary {
+  color: var(--brand-blue);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skills-instructions-details pre {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-code);
+  color: #F1F5F9;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .toast-container {
   position: fixed;
   bottom: 24px;

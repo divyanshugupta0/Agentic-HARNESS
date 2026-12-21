@@ -23,7 +23,7 @@ function createPipWindow() {
 
   const { width, height, x, y } = screen.getPrimaryDisplay().workArea;
   const pipWidth = 400;
-  const pipHeight = 276;
+  const pipHeight = 288;
 
   pipWindow = new BrowserWindow({
     width: pipWidth,
@@ -37,7 +37,7 @@ function createPipWindow() {
     skipTaskbar: true,
     resizable: true,
     show: false,
-    backgroundColor: '#090d16',
+    backgroundColor: '#070b14',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
