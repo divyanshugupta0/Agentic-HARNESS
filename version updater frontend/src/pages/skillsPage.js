@@ -1,4 +1,4 @@
-import { $, copyToClipboard, escapeHtml } from '../utils/dom.js';
+import { $, $$, copyToClipboard, escapeHtml } from '../utils/dom.js';
 import { formatTimestamp } from '../utils/format.js';
 import { canonicalVersion, isValidSemver } from '../utils/semver.js';
 import { confirmAction } from '../components/modal.js';
