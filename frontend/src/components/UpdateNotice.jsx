@@ -21,6 +21,7 @@ function isNewer(remote, current) {
 export function UpdateNotice() {
   const [release, setRelease] = useState(null);
   const [dismissed, setDismissed] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [download, setDownload] = useState({ status: 'idle', progress: null, received: 0, total: 0, error: '', path: '' });
 
   useEffect(() => {
@@ -91,8 +92,34 @@ export function UpdateNotice() {
   };
 
   if (!release || dismissed) return null;
+  const showHeaderProgress = hidden && ['downloading', 'complete', 'error'].includes(download.status);
+  const headerProgressLabel = download.status === 'complete'
+    ? 'Update ready · 100%'
+    : download.status === 'error'
+      ? 'Update download needs attention'
+      : download.progress == null
+        ? 'Downloading update…'
+        : `Downloading update · ${download.progress}%`;
   return (
-    <div className="update-notice-backdrop">
+    <>
+      {showHeaderProgress && (
+        <button
+          type="button"
+          className="update-notice-header-progress"
+          onClick={() => setHidden(false)}
+          aria-label={`${headerProgressLabel}. Show update details.`}
+          title="Show update download"
+        >
+          <span className="update-notice-header-progress__icon" aria-hidden="true">↓</span>
+          <span>{headerProgressLabel}</span>
+          {download.status === 'downloading' && (
+            <span className="update-notice-header-progress__track" aria-hidden="true">
+              <span style={{ width: download.progress == null ? '32%' : `${download.progress}%` }} />
+            </span>
+          )}
+        </button>
+      )}
+      {!hidden && <div className="update-notice-backdrop">
       <section className="update-notice" role="dialog" aria-modal="true" aria-labelledby="update-notice-title">
         <div className="update-notice__icon" aria-hidden="true">⬆️</div>
         <div className="update-notice__eyebrow">A new version is ready</div>
@@ -115,7 +142,9 @@ export function UpdateNotice() {
         {download.status === 'error' && <p className="update-notice__download-error" role="alert">{download.error}</p>}
         {download.status === 'complete' && <p className="update-notice__download-complete" role="status">✓ Download complete and verified.</p>}
         <div className="update-notice__actions">
-          {!release.mandatory && download.status !== 'downloading' && (
+          {download.status === 'downloading' ? (
+            <button type="button" className="update-notice__later" onClick={() => setHidden(true)}>Hide</button>
+          ) : !release.mandatory && (
             <button type="button" className="update-notice__later" onClick={() => setDismissed(true)}>
               {download.status === 'complete' ? 'Done' : 'Later'}
             </button>
@@ -131,7 +160,8 @@ export function UpdateNotice() {
         </div>
         {release.mandatory && <p className="update-notice__required">This update is required.</p>}
       </section>
-    </div>
+      </div>}
+    </>
   );
 }
 
