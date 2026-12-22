@@ -380,7 +380,7 @@ export function bindSkillsEvents({ onPublish }) {
 
     const confirmed = await confirmAction({
       title: `Publish ${payload.name} v${payload.version}?`,
-      message: `This publishes ${payload.tools.length} executable tool(s) and their code to Firebase. A new version must be higher than its current active version.`,
+      message: `This publishes ${(Array.isArray(payload.bundle?.tools) ? payload.bundle.tools.length : 0)} executable tool(s) and their code to Firebase. A new version must be higher than its current active version.`,
       confirmLabel: 'Publish Skill',
       isDanger: false
     });
