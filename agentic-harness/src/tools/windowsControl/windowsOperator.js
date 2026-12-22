@@ -633,12 +633,9 @@ async function switchWindow(windowTitleQuery) {
 
 // --- EYES & PERCEPTION ---
 
-let seeScreenWorkerReady = false;
-
 /**
- * Capture screen UI elements & OCR text with exact system-cursor (x, y) pixel coordinates.
- * Returns compact text-only perception by default so any LLM can click exact pixels via robot/windowsOperator.
- * @param {string|Object} [optionsOrPath] - Optional outputPath string or { outputPath, includeImage, maxElements, maxOcrLines, maxOcrWords }
+ * Return a compressed screenshot for visual desktop perception.
+ * @param {string|Object} [optionsOrPath] - Optional output path or { outputPath, region }
  * @returns {Promise<Object>}
  */
 async function seeScreen(optionsOrPath = null, yArg = null, wArg = null, hArg = null, extraOpts = {}) {
@@ -653,326 +650,81 @@ async function seeScreen(optionsOrPath = null, yArg = null, wArg = null, hArg = 
     opts = optionsOrPath;
   }
 
-  const rawReg = opts.region || (Number.isFinite(Number(opts.width)) && Number.isFinite(Number(opts.height))
+  // Electron's native screen capturer avoids PowerShell and Defender's AMSI
+  // blocking the dynamically generated desktop-capture script.
+  let electron;
+  try { electron = require('electron'); } catch (_) {}
+  const desktopCapturer = electron?.desktopCapturer;
+  const electronScreen = electron?.screen;
+  if (!desktopCapturer?.getSources || !electronScreen?.getPrimaryDisplay) {
+    throw new Error('Screen capture requires the Electron desktop capture API.');
+  }
+
+  const display = electronScreen.getPrimaryDisplay();
+  const scaleFactor = Number(display.scaleFactor) || 1;
+  const screenWidth = Math.max(1, Math.round((display.size?.width || display.bounds.width) * scaleFactor));
+  const screenHeight = Math.max(1, Math.round((display.size?.height || display.bounds.height) * scaleFactor));
+  const screenX = Math.round((display.bounds?.x || 0) * scaleFactor);
+  const screenY = Math.round((display.bounds?.y || 0) * scaleFactor);
+  const requestedRegion = opts.region || (Number.isFinite(Number(opts.width)) && Number.isFinite(Number(opts.height))
     ? { x: opts.x ?? opts.left ?? 0, y: opts.y ?? opts.top ?? 0, width: opts.width, height: opts.height }
     : null);
-  const explicitRegion = rawReg && Number.isFinite(Number(rawReg.width)) && Number.isFinite(Number(rawReg.height)) && Number(rawReg.width) > 4 && Number(rawReg.height) > 4
-    ? {
-        x: Math.round(Number(rawReg.x ?? rawReg.left ?? 0)),
-        y: Math.round(Number(rawReg.y ?? rawReg.top ?? 0)),
-        width: Math.round(Number(rawReg.width)),
-        height: Math.round(Number(rawReg.height))
-      }
-    : null;
-  const windowQuery = typeof opts.windowQuery === 'string' ? opts.windowQuery.trim() : '';
-  const escapedWinQuery = windowQuery.replace(/'/g, "''");
+  let region = { x: screenX, y: screenY, width: screenWidth, height: screenHeight };
+  if (requestedRegion && Number(requestedRegion.width) > 4 && Number(requestedRegion.height) > 4) {
+    const reqX = Math.round(Number(requestedRegion.x ?? requestedRegion.left ?? 0));
+    const reqY = Math.round(Number(requestedRegion.y ?? requestedRegion.top ?? 0));
+    const left = Math.max(screenX, reqX);
+    const top = Math.max(screenY, reqY);
+    const right = Math.min(screenX + screenWidth, reqX + Math.round(Number(requestedRegion.width)));
+    const bottom = Math.min(screenY + screenHeight, reqY + Math.round(Number(requestedRegion.height)));
+    if (right <= left || bottom <= top) throw new Error('Requested screen region is outside the primary display.');
+    region = { x: left, y: top, width: right - left, height: bottom - top };
+  }
 
-  const outputPath = opts.outputPath || null;
-  const includeImage = Boolean(opts.includeImage || outputPath);
-  // A screenshot plus UI Automation is usually sufficient for a visual model;
-  // OCR is optional there because it is the most expensive part of perception.
-  const includeOcr = opts.includeOcr === undefined ? !includeImage : Boolean(opts.includeOcr);
-  const maxElements = Number.isFinite(Number(opts.maxElements)) ? Math.max(10, Math.min(200, Number(opts.maxElements))) : includeImage ? 60 : 80;
-  const maxOcrLines = Number.isFinite(Number(opts.maxOcrLines)) ? Math.max(10, Math.min(200, Number(opts.maxOcrLines))) : includeImage ? 50 : 100;
-  const maxOcrWords = Number.isFinite(Number(opts.maxOcrWords)) ? Math.max(10, Math.min(500, Number(opts.maxOcrWords))) : includeImage ? 80 : 160;
-  const includeRaw = Boolean(opts.includeRaw);
-  const targetPath = outputPath || (includeImage ? path.join(os.tmpdir(), `human_eye_${Date.now()}.jpg`) : '');
-  const escapedPath = targetPath.replace(/'/g, "''");
-
-  const initSeeScreenScript = `
-    ${WIN32_OPERATOR_CORE}
-    if (-not $script:seeScreenReady) {
-      Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes, System.Runtime.WindowsRuntime
-      [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
-      [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
-      [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime] | Out-Null
-      $script:asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1'
-      })[0]
-      $script:ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-      function global:Await-ScreenWinRT($op, $type) {
-        $t = $script:asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op))
-        $t.Wait(); return $t.Result
-      }
-      $script:seeScreenReady = $true
-    }
-  `;
-
-  const regionSetupPs = `
-    $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $regX = $screenBounds.Left
-    $regY = $screenBounds.Top
-    $regW = $screenBounds.Width
-    $regH = $screenBounds.Height
-    $targetHwnd = [WinHumanCore]::GetForegroundWindow()
-    if ('${escapedWinQuery}' -ne '') {
-      $matchedProc = Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and ($_.MainWindowTitle -like '*${escapedWinQuery}*' -or $_.ProcessName -like '*${escapedWinQuery}*') } | Select-Object -First 1
-      if ($matchedProc) {
-        $targetHwnd = $matchedProc.MainWindowHandle
-        $wRect = New-Object WinHumanCore+RECT
-        if ([WinHumanCore]::GetWindowRect($targetHwnd, [ref]$wRect)) {
-          $rx = [Math]::Max($screenBounds.Left, $wRect.Left)
-          $ry = [Math]::Max($screenBounds.Top, $wRect.Top)
-          $rr = [Math]::Min($screenBounds.Right, $wRect.Right)
-          $rb = [Math]::Min($screenBounds.Bottom, $wRect.Bottom)
-          if ($rr -gt $rx -and $rb -gt $ry) {
-            $regX = $rx; $regY = $ry; $regW = ($rr - $rx); $regH = ($rb - $ry)
-          }
-        }
-      }
-    }
-    ${explicitRegion ? `
-    $rx = [Math]::Max($screenBounds.Left, ${explicitRegion.x})
-    $ry = [Math]::Max($screenBounds.Top, ${explicitRegion.y})
-    $rr = [Math]::Min($screenBounds.Right, ${explicitRegion.x + explicitRegion.width})
-    $rb = [Math]::Min($screenBounds.Bottom, ${explicitRegion.y + explicitRegion.height})
-    if ($rr -gt $rx -and $rb -gt $ry) {
-      $regX = $rx; $regY = $ry; $regW = ($rr - $rx); $regH = ($rb - $ry)
-    }` : ''}
-  `;
-
-  const uiaScript = `
-    ${initSeeScreenScript}
-    ${regionSetupPs}
-    $c = [System.Windows.Forms.Cursor]::Position
-    $fh = $targetHwnd
-    $sb = New-Object System.Text.StringBuilder 256
-    [WinHumanCore]::GetWindowText($fh, $sb, 256) | Out-Null
-    $ui = New-Object System.Collections.ArrayList
-    $seen = New-Object System.Collections.Generic.HashSet[string]
-    $regRight = $regX + $regW
-    $regBottom = $regY + $regH
-    try {
-      if ($fh -ne [IntPtr]::Zero) {
-        $rEl = [System.Windows.Automation.AutomationElement]::FromHandle($fh)
-        if ($rEl) {
-          $wk = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-          $ok = @('Button','Edit','Hyperlink','MenuItem','TabItem','CheckBox','RadioButton','ComboBox','ListItem','TreeItem')
-          $q = New-Object System.Collections.Generic.Queue[object]
-          $q.Enqueue(@{ e = $rEl; d = 0 })
-          $sw = [System.Diagnostics.Stopwatch]::StartNew(); $v = 0
-          while ($q.Count -gt 0 -and $ui.Count -lt ${maxElements} -and $v -lt 250 -and $sw.ElapsedMilliseconds -lt 800) {
-            $it = $q.Dequeue(); $el = $it.e; $dp = $it.d; $v++
-            try {
-              $p = $el.Current
-              if (-not $p.IsOffscreen) {
-                $ct = $p.ControlType.ProgrammaticName -replace '^ControlType\\.', ''
-                if ($ok -contains $ct) {
-                  $nm = ($p.Name -replace '\\s+', ' ').Trim()
-                  if ($nm) {
-                    if ($nm.Length -gt 60) { $nm = $nm.Substring(0, 60) }
-                    $rc = $p.BoundingRectangle
-                    if (-not $rc.IsEmpty -and $rc.Width -ge 4 -and $rc.Height -ge 4) {
-                      $cx = [int][Math]::Round($rc.Left + $rc.Width / 2.0)
-                      $cy = [int][Math]::Round($rc.Top + $rc.Height / 2.0)
-                      if ($cx -ge $regX -and $cy -ge $regY -and $cx -le $regRight -and $cy -le $regBottom -and $seen.Add("$ct|$nm|$cx|$cy")) {
-                        [void]$ui.Add(@{ type = $ct; name = $nm; x = $cx; y = $cy })
-                      }
-                    }
-                  }
-                }
-                if ($dp -lt 9) {
-                  $ch = $wk.GetFirstChild($el); $sc = 0
-                  while ($null -ne $ch -and $sc -lt 40) { $q.Enqueue(@{ e = $ch; d = ($dp + 1) }); $ch = $wk.GetNextSibling($ch); $sc++ }
-                }
-              }
-            } catch {}
-          }
-        }
-      }
-    } catch {}
-    Write-Output ('__UIA_JSON__' + (@{ x = $regX; y = $regY; w = $regW; h = $regH; sw = $screenBounds.Width; sh = $screenBounds.Height; cx = $c.X; cy = $c.Y; win = $sb.ToString().Trim(); ui = @($ui) } | ConvertTo-Json -Depth 4 -Compress))
-  `;
-
-  const ocrScript = `
-    ${initSeeScreenScript}
-    ${regionSetupPs}
-    $ocr = New-Object System.Collections.ArrayList
-    $ocrWords = New-Object System.Collections.ArrayList
-    $capErr = $null
-    $ocrErr = $null
-    $bmp = New-Object System.Drawing.Bitmap($regW, $regH)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    try {
-      $g.CopyFromScreen([System.Drawing.Point]::new($regX, $regY), [System.Drawing.Point]::Empty, [System.Drawing.Size]::new($regW, $regH))
-    } catch {
-      try {
-        $hdcSrc = [WinHumanCore]::GetDC([IntPtr]::Zero)
-        $hdcDest = [WinHumanCore]::CreateCompatibleDC($hdcSrc)
-        $hBmp = [WinHumanCore]::CreateCompatibleBitmap($hdcSrc, $regW, $regH)
-        $hOld = [WinHumanCore]::SelectObject($hdcDest, $hBmp)
-        $okBlt = [WinHumanCore]::BitBlt($hdcDest, 0, 0, $regW, $regH, $hdcSrc, $regX, $regY, 0x00CC0020)
-        [WinHumanCore]::SelectObject($hdcDest, $hOld) | Out-Null
-        [WinHumanCore]::DeleteDC($hdcDest) | Out-Null
-        [WinHumanCore]::ReleaseDC([IntPtr]::Zero, $hdcSrc) | Out-Null
-        if ($okBlt) {
-          $bmp.Dispose()
-          $bmp = [System.Drawing.Image]::FromHbitmap($hBmp)
-        } else {
-          $capErr = $_.Exception.Message
-        }
-        [WinHumanCore]::DeleteObject($hBmp) | Out-Null
-      } catch {
-        $capErr = $_.Exception.Message
-      }
-    } finally { $g.Dispose() }
-    if (${includeOcr ? '$true' : '$false'} -and -not $capErr -and $script:ocrEngine) {
-      try {
-        $ms = New-Object System.IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Bmp); $by = $ms.ToArray(); $ms.Dispose()
-        $ras = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
-        $wr = New-Object Windows.Storage.Streams.DataWriter($ras); $wr.WriteBytes($by); $wr.StoreAsync().GetResults() | Out-Null; $wr.DetachStream() | Out-Null; $wr.Dispose(); $ras.Seek(0)
-        $dec = Await-ScreenWinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ras)) ([Windows.Graphics.Imaging.BitmapDecoder])
-        $sbmp = Await-ScreenWinRT ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-        $res = Await-ScreenWinRT ($script:ocrEngine.RecognizeAsync($sbmp)) ([Windows.Media.Ocr.OcrResult])
-        $sbmp.Dispose(); $ras.Dispose()
-        foreach ($ln in $res.Lines) {
-          if ($ocr.Count -ge ${maxOcrLines}) { break }
-          $tx = ($ln.Text -replace '\\s+', ' ').Trim()
-          if (-not $tx) { continue }
-          if ($tx.Length -gt 80) { $tx = $tx.Substring(0, 80) }
-          $x0 = 99999; $y0 = 99999; $x1 = 0; $y1 = 0
-          foreach ($word in $ln.Words) {
-            $r = $word.BoundingRect
-            if ($r.Width -le 0 -or $r.Height -le 0) { continue }
-            if ($r.X -lt $x0) { $x0 = $r.X }; if ($r.Y -lt $y0) { $y0 = $r.Y }
-            if ($r.X + $r.Width -gt $x1) { $x1 = $r.X + $r.Width }; if ($r.Y + $r.Height -gt $y1) { $y1 = $r.Y + $r.Height }
-            $wordText = ($word.Text -replace '\\s+', ' ').Trim()
-            if ($wordText -and $ocrWords.Count -lt ${maxOcrWords}) {
-              $left = [int][Math]::Floor($regX + $r.X); $top = [int][Math]::Floor($regY + $r.Y)
-              $right = [int][Math]::Ceiling($regX + $r.X + $r.Width); $bottom = [int][Math]::Ceiling($regY + $r.Y + $r.Height)
-              [void]$ocrWords.Add(@{
-                id = $ocrWords.Count + 1; lineId = $ocr.Count + 1; text = $wordText
-                x = [int][Math]::Round($regX + $r.X + $r.Width / 2.0)
-                y = [int][Math]::Round($regY + $r.Y + $r.Height / 2.0)
-                bounds = @{ x = $left; y = $top; width = ($right - $left); height = ($bottom - $top) }
-              })
-            }
-          }
-          if ($x1 -gt $x0 -and $y1 -gt $y0) {
-            $left = [int][Math]::Floor($regX + $x0); $top = [int][Math]::Floor($regY + $y0)
-            $right = [int][Math]::Ceiling($regX + $x1); $bottom = [int][Math]::Ceiling($regY + $y1)
-            [void]$ocr.Add(@{
-              id = $ocr.Count + 1; text = $tx
-              x = [int][Math]::Round(($left + $right) / 2.0); y = [int][Math]::Round(($top + $bottom) / 2.0)
-              bounds = @{ x = $left; y = $top; width = ($right - $left); height = ($bottom - $top) }
-            })
-          }
-        }
-      } catch { $ocrErr = $_.Exception.Message }
-    } elseif (${includeOcr ? '$true' : '$false'} -and -not $capErr) {
-      $ocrErr = 'Windows OCR engine is unavailable.'
-    }
-    if (${includeImage ? '$true' : '$false'} -and -not $capErr -and '${escapedPath}') {
-      try {
-        $out = $bmp
-        if ($regW -gt 1280) {
-          $nh = [int][Math]::Round($regH * (1280.0 / $regW)); $out = New-Object System.Drawing.Bitmap(1280, $nh)
-          $sg = [System.Drawing.Graphics]::FromImage($out); $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear; $sg.DrawImage($bmp, 0, 0, 1280, $nh); $sg.Dispose(); $bmp.Dispose()
-        }
-        $jc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-        $ep = New-Object System.Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, 72L)
-        $out.Save('${escapedPath}', $jc, $ep); $ep.Dispose(); $out.Dispose()
-      } catch { try { $bmp.Dispose() } catch {} }
-    } else { $bmp.Dispose() }
-    Write-Output ('__OCR_JSON__' + (@{ err = $capErr; ocrErr = $ocrErr; ocr = @($ocr); words = @($ocrWords) } | ConvertTo-Json -Depth 6 -Compress))
-  `;
-
-  // Do not serialize two heavyweight perception scripts behind the shared
-  // PowerShell worker. A stuck UIA/OCR request is killed at the deadline and
-  // cannot block unrelated input calls queued on that worker.
-  const [uiaResult, ocrResult] = await Promise.allSettled([
-    runPowerShellIsolated(uiaScript, 8000),
-    includeOcr || includeImage
-      ? runPowerShellIsolated(ocrScript, 10000)
-      : Promise.resolve('__OCR_JSON__{}')
-  ]);
-  const uiaOut = uiaResult.status === 'fulfilled' ? uiaResult.value : '';
-  const ocrOut = ocrResult.status === 'fulfilled' ? ocrResult.value : '';
-  let uia = {};
-  let ocr = {};
-  const uIdx = uiaOut.indexOf('__UIA_JSON__');
-  if (uIdx !== -1) { try { uia = JSON.parse(uiaOut.slice(uIdx + 12).trim()); } catch (_) {} }
-  const oIdx = ocrOut.indexOf('__OCR_JSON__');
-  if (oIdx !== -1) { try { ocr = JSON.parse(ocrOut.slice(oIdx + 12).trim()); } catch (_) {} }
-
-  const parsed = {
-    origin: { x: uia.x || 0, y: uia.y || 0 },
-    width: uia.w,
-    height: uia.h,
-    screenWidth: uia.sw || uia.w || 1920,
-    screenHeight: uia.sh || uia.h || 1080,
-    cursor: { x: uia.cx || 0, y: uia.cy || 0 },
-    activeWindow: uia.win || '',
-    captureError: ocr.err || ocr.ocrErr || (ocrResult.status === 'rejected' ? ocrResult.reason?.message : null) ||
-      (uiaResult.status === 'rejected' ? uiaResult.reason?.message : null) || null,
-    uiElements: uia.ui || [],
-    ocrLines: ocr.ocr || [],
-    ocrWords: ocr.words || []
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: screenWidth, height: screenHeight },
+    fetchWindowIcons: false
+  });
+  const source = sources.find((item) => String(item.display_id) === String(display.id)) || sources[0];
+  if (!source || source.thumbnail.isEmpty()) throw new Error('Electron returned no primary screen image.');
+  let image = source.thumbnail;
+  const thumbnailSize = image.getSize();
+  if (requestedRegion && Number(requestedRegion.width) > 4 && Number(requestedRegion.height) > 4) {
+    const sx = thumbnailSize.width / screenWidth;
+    const sy = thumbnailSize.height / screenHeight;
+    const cropX = Math.max(0, Math.floor((region.x - screenX) * sx));
+    const cropY = Math.max(0, Math.floor((region.y - screenY) * sy));
+    image = image.crop({
+      x: cropX,
+      y: cropY,
+      width: Math.max(1, Math.min(thumbnailSize.width - cropX, Math.ceil(region.width * sx))),
+      height: Math.max(1, Math.min(thumbnailSize.height - cropY, Math.ceil(region.height * sy)))
+    });
+  }
+  const outputImageSize = image.getSize();
+  const coordinateScale = {
+    x: region.width / outputImageSize.width,
+    y: region.height / outputImageSize.height
   };
-
-  const width = parsed.width || 1920;
-  const height = parsed.height || 1080;
-  const origin = parsed.origin || { x: 0, y: 0 };
-  const cursor = parsed.cursor || { x: 0, y: 0 };
-  const activeWindow = parsed.activeWindow || '';
-  const uiElements = Array.isArray(parsed.uiElements) ? parsed.uiElements : [];
-  const ocrLines = Array.isArray(parsed.ocrLines) ? parsed.ocrLines : [];
-  const ocrWords = Array.isArray(parsed.ocrWords) ? parsed.ocrWords : [];
-
-  const isRegionMode = Boolean(explicitRegion || windowQuery);
-  const scopeLabel = isRegionMode
-    ? `Region: ${width}x${height} at (${origin.x},${origin.y}) (Screen: ${parsed.screenWidth}x${parsed.screenHeight})`
-    : `Screen: ${width}x${height} at (${origin.x},${origin.y})`;
-
-  const textLines = [
-    `${scopeLabel} | Coordinates are absolute desktop pixels | Cursor: (${cursor.x},${cursor.y}) | ActiveWindow: "${activeWindow}"`
-  ];
-  if (parsed.captureError) {
-    textLines.push(`CaptureNote: ${parsed.captureError}`);
-  }
-  if (uiElements.length > 0) {
-    textLines.push('UI Elements (exact click x,y):');
-    for (const el of uiElements.slice(0, 40)) {
-      textLines.push(`- ${el.type} "${el.name}" @ (${el.x},${el.y})`);
-    }
-  }
-  if (ocrLines.length > 0) {
-    textLines.push('OCR text lines (use word targets below; line centers can fall between words):');
-    for (const line of ocrLines.slice(0, 30)) {
-      textLines.push(`- [L${line.id}] "${line.text}" bounds (${line.bounds.x},${line.bounds.y},${line.bounds.width},${line.bounds.height})`);
-    }
-  }
-  if (ocrWords.length > 0) {
-    textLines.push('OCR word targets (click at the word center x,y; bounds are x,y,width,height):');
-    for (const word of ocrWords.slice(0, includeImage ? 60 : 100)) {
-      textLines.push(`- [W${word.id}, L${word.lineId}] "${word.text}" @ (${word.x},${word.y}) bounds (${word.bounds.x},${word.bounds.y},${word.bounds.width},${word.bounds.height})`);
-    }
-  }
-
-  let base64 = '';
-  const resolvedPath = targetPath ? path.resolve(targetPath) : '';
-  if (includeImage && resolvedPath && fs.existsSync(resolvedPath)) {
-    try {
-      base64 = fs.readFileSync(resolvedPath).toString('base64');
-      if (!outputPath) fs.unlinkSync(resolvedPath);
-    } catch (_) {}
-  }
-
+  const jpeg = image.toJPEG(65);
+  const outputPath = typeof optionsOrPath === 'string' ? optionsOrPath : opts.outputPath;
+  const resolvedPath = outputPath ? path.resolve(outputPath) : '';
+  if (resolvedPath) fs.writeFileSync(resolvedPath, jpeg);
+  const width = region.width;
+  const height = region.height;
+  const origin = { x: region.x, y: region.y };
+  const screenText = `Screen: ${width}x${height} at (${origin.x},${origin.y}); screenshot image: ${outputImageSize.width}x${outputImageSize.height}. Convert screenshot points to absolute desktop pixels with x=${origin.x}+imageX*${coordinateScale.x.toFixed(4)}, y=${origin.y}+imageY*${coordinateScale.y.toFixed(4)}.`;
   return {
-    ...(outputPath ? { path: resolvedPath } : {}),
-    width,
-    height,
-    origin,
-    cursor,
-    activeWindow,
-    mode: includeImage ? 'text+image' : 'text-only-uia-ocr',
-    screenText: textLines.join('\n'),
-    ...(includeRaw ? { uiElements: uiElements.slice(0, 60), ocrLines, ocrWords } : {}),
-    uiElementsCount: uiElements.length,
-    ocrLinesCount: ocrLines.length,
-    ocrWordsCount: ocrWords.length,
-    ...(includeImage && base64 ? { mimeType: 'image/jpeg', base64 } : {})
+    ...(resolvedPath ? { path: resolvedPath } : {}),
+    width, height, origin,
+    imageWidth: outputImageSize.width,
+    imageHeight: outputImageSize.height,
+    coordinateScale,
+    mode: 'compressed-image', screenText,
+    mimeType: 'image/jpeg', base64: jpeg.toString('base64')
   };
+
 }
 
 async function seeScreenRegion(x, y, width, height, options = {}) {

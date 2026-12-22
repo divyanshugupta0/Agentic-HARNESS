@@ -14,9 +14,8 @@ test('selects foreground desktop tools for visible cursor movement and seeScreen
   const toolPrompt = buildToolSystemPrompt(activeTools, null, 'Move the cursor');
   assert.match(toolPrompt, /moveMouseSmooth\(x, y, speed\?\)/);
   assert.match(toolPrompt, /seeScreen\(options\?\)/);
-  assert.match(toolPrompt, /includeImage/);
-  assert.match(toolPrompt, /exact pixel coordinates/);
-  assert.match(toolPrompt, /exact word coordinates/);
+  assert.match(toolPrompt, /compressed JPEG image/);
+  assert.match(toolPrompt, /apply that mapping before clicking/);
 
   assert.deepEqual(
     parseToolCall('```tool_call\n{"tool":"moveMouseSmooth","params":[500,300]}\n```'),
@@ -320,5 +319,6 @@ test('desktop prompt batches actions and avoids a separate pointer move before c
 
   assert.match(prompt, /use one tool call/);
   assert.match(prompt, /do not call moveMouseSmooth before clicking/);
-  assert.match(prompt, /After the batch, call seeScreen once to verify the outcome/);
+  assert.match(prompt, /do not repeat seeScreen after every click or keystroke/);
+  assert.match(prompt, /Capture again only if the screen changed in an unexpected way/);
 });

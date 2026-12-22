@@ -1092,7 +1092,7 @@ class ChatService {
           }
 
           if (requiresFreshDesktopScreen(toolCall.tool, toolCall.action) && !desktopScreenObserved) {
-            const reason = 'Action blocked to prevent guessing. Inspect the current desktop first with windowsOperator.seeScreen({"includeOcr":true}), then choose an action using the returned screen context.';
+            const reason = 'Action blocked to prevent guessing. Inspect the current desktop first with windowsOperator.seeScreen(), then choose an action from its screenshot.';
             const stepLabel = `${toolCall.tool}.${toolCall.action}() → waiting for screen inspection`;
             const toolBlock = { type: 'tool', label: stepLabel, status: 'failed', result: reason };
             assistantMessage.blocks.push(toolBlock);
@@ -1541,8 +1541,6 @@ class ChatService {
 
           if (toolCall.tool === 'windowsOperator' && ['seeScreen', 'seeScreenRegion'].includes(toolCall.action)) {
             desktopScreenObserved = Boolean(stepOk && rawResult && typeof rawResult.screenText === 'string');
-          } else if (stepOk && requiresFreshDesktopScreen(toolCall.tool, toolCall.action)) {
-            desktopScreenObserved = false;
           }
           if (stepOk && rawResult && typeof rawResult === 'object') {
             const b64 = rawResult.base64 || rawResult.imageBase64 || rawResult.screenshot;
