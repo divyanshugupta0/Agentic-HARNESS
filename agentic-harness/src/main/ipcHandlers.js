@@ -131,7 +131,11 @@ function registerHandlers() {
               throw new Error('The update manifest version does not match the published release.');
             }
             if (manifest.url && manifest.sha512) {
-              downloadUrl = new URL(manifest.url, manifestUrl);
+              try {
+                downloadUrl = new URL(manifest.url, manifestUrl);
+              } catch {
+                throw new Error('latest.yml contains an invalid installer URL. Regenerate and upload the manifest for this release.');
+              }
               if (downloadUrl.protocol !== 'https:') throw new Error('The update manifest contains a non-HTTPS installer link.');
               expectedSha512 = manifest.sha512;
               expectedReleaseSize = manifest.size || expectedReleaseSize;
@@ -142,7 +146,13 @@ function registerHandlers() {
           }
         }
       }
-      if (!response.ok || !response.body || new URL(response.url).protocol !== 'https:') {
+      let finalResponseUrl;
+      try {
+        finalResponseUrl = new URL(response.url || downloadUrl.href);
+      } catch {
+        throw new Error('The update server returned an invalid response URL.');
+      }
+      if (!response.ok || !response.body || finalResponseUrl.protocol !== 'https:') {
         if (response.status === 404) {
           throw new Error('The installer asset was not found (HTTP 404). Check that the installer and latest.yml are uploaded to the release and that the published URLs point to those assets.');
         }
