@@ -3,6 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   apiBaseUrl: ipcRenderer.sendSync('app:get-api-base-url'),
+  getAppVersion: () => ipcRenderer.invoke('app:get-version'),
+  openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
+  downloadUpdate: (release) => ipcRenderer.invoke('app:download-update', release),
+  openDownloadedUpdate: (filePath) => ipcRenderer.invoke('app:open-downloaded-update', filePath),
   // Expose only whitelisted IPC channels here
   sendMessage: (channel, data) => ipcRenderer.invoke(channel, data),
   onMessage: (channel, callback) => {

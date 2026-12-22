@@ -1,7 +1,7 @@
 {
   "appId": "com.agentic.harness",
   "productName": "OpenAnchor",
-  "artifactName": "OpenAnchor Setup ${version}.${ext}",
+  "artifactName": "openanchor.setup.${version}.${ext}",
   "npmRebuild": false,
   "electronDist": "node_modules/electron/dist",
   "directories": {

@@ -12,6 +12,7 @@ import { WorkspaceProvider } from './context/WorkspaceContext';
 import { ChatProvider } from './context/ChatContext';
 import { Workspace } from './pages/Workspace';
 import { AuthCallback } from './pages/AuthCallback';
+import { UpdateNotice } from './components/UpdateNotice';
 
 class AppErrorBoundary extends React.Component {
   constructor(props) {
@@ -78,6 +79,7 @@ export function App() {
           ) : (
             <WorkspaceProvider>
               <ChatProvider>
+                <UpdateNotice />
                 <Workspace />
               </ChatProvider>
             </WorkspaceProvider>

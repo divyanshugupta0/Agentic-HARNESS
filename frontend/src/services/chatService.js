@@ -627,7 +627,13 @@ class ChatService {
       const protectedPrefixCount = loopMessages.length;
       compactLoopMessages(loopMessages, 1, loopCharBudget);
 
-      const maxToolTurns = 30;
+      // Keep long coding/research runs alive for many tool round-trips. The
+      // final turn is reserved for synthesis, with bounded extensions below
+      // when the model still returns a concrete tool action at that point.
+      const maxToolTurns = 60;
+      const maxToolTurnExtensions = 4;
+      const toolTurnExtensionSize = 25;
+      let toolTurnExtensions = 0;
       let turnLimit = maxToolTurns;
       let pendingTurnImages = [];
       let desktopScreenObserved = false;
@@ -1026,8 +1032,20 @@ class ChatService {
           break;
         }
 
-        if (isFinalSynthesisTurn) {
-          const finalText = 'Task may be incomplete: the agent reached its tool-turn limit while requesting another action, so it could not verify completion.';
+        if (isFinalSynthesisTurn && toolCalls.length > 0 && toolTurnExtensions < maxToolTurnExtensions) {
+          // A model that still requests an action has not reached a final
+          // answer. Remove the synthesis-only instruction and give it another
+          // bounded work window instead of dropping its requested action.
+          const finalPromptIndex = loopMessages.indexOf(finalSynthesisMessage);
+          if (finalPromptIndex >= 0) loopMessages.splice(finalPromptIndex, 1);
+          toolTurnExtensions += 1;
+          turnLimit += toolTurnExtensionSize;
+          loopMessages.push({
+            role: 'user',
+            content: `You still requested a tool action, so the task is not finished. Continue working from the current results, complete and verify the request, and give a final answer only when done. (Long-run extension ${toolTurnExtensions}/${maxToolTurnExtensions}.)`
+          });
+        } else if (isFinalSynthesisTurn) {
+          const finalText = 'Task may be incomplete: the agent reached its long-run safety limit before it could verify completion.';
           assistantMessage.blocks.length = turnBlockStart;
           assistantMessage.content = finalText;
           assistantMessage.blocks.push({ type: 'text', text: finalText });

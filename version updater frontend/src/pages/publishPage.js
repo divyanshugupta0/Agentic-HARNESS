@@ -72,7 +72,7 @@ export function renderPublishPageMarkup() {
               id="downloadUrl"
               type="url"
               class="font-mono"
-              placeholder="https://github.com/divyanshugupta0/Agentic-HARNESS/releases/download/v1.3.0/OpenAnchor%20Setup%201.3.0.exe"
+              placeholder="https://github.com/divyanshugupta0/Agentic-HARNESS/releases/download/v1.3.0/openanchor.setup.1.3.0.exe"
               required
               aria-required="true"
             />
@@ -168,8 +168,8 @@ export function updatePayloadPreview() {
   const releaseNotes = $('#releaseNotes')?.value.trim() || '';
 
   const fileName = downloadUrl
-    ? decodeURIComponent(downloadUrl.split('/').pop() || 'OpenAnchor Setup.exe')
-    : (version ? `OpenAnchor Setup-${canonicalVersion(version)}.exe` : '');
+    ? decodeURIComponent(downloadUrl.split('/').pop() || 'openanchor.setup.exe')
+    : (version ? `openanchor.setup.${canonicalVersion(version)}.exe` : '');
 
   const payload = {
     version: canonicalVersion(version) || '',
@@ -261,7 +261,7 @@ export function bindPublishEvents({ onSwitchTab, onPublish }) {
 
       const tagSegment = tag || `v${cleanVersion}`;
       const baseDownload = `https://github.com/${owner}/${repo}/releases/download/${tagSegment}`;
-      $('#downloadUrl').value = `${baseDownload}/OpenAnchor%20Setup%20${cleanVersion}.exe`;
+      $('#downloadUrl').value = `${baseDownload}/openanchor.setup.${cleanVersion}.exe`;
       $('#latestYmlUrl').value = `${baseDownload}/latest.yml`;
 
       clearValidation();
@@ -347,7 +347,7 @@ export function bindPublishEvents({ onSwitchTab, onPublish }) {
 
     try {
       const fileName = decodeURIComponent(
-        parsedDownloadUrl.pathname.split('/').pop() || `OpenAnchor Setup ${cleanVer}.exe`
+        parsedDownloadUrl.pathname.split('/').pop() || `openanchor.setup.${cleanVer}.exe`
       );
       await onPublish({
         version: cleanVer,

@@ -78,13 +78,26 @@ test('tool batch signatures are stable across object key order and distinguish c
 test('agent prompt requires verified completion and targeted validation', () => {
   const prompt = buildToolSystemPrompt(['fsTool', 'shellTool'], null, 'Fix a bug');
 
-  assert.match(prompt, /keep working until every requirement is completed and verified/);
-  assert.match(prompt, /failed or blocked action does not complete its requirement/);
-  assert.match(prompt, /run the smallest relevant tests or build/);
+  assert.match(prompt, /Do not stop after a plan, a failed call, or partial progress/);
+  assert.match(prompt, /until the requested outcome is completed and verified/);
+  assert.match(prompt, /run the smallest relevant validation/);
   assert.match(prompt, /readFile with startLine\/endLine to inspect only the relevant region/);
   assert.match(prompt, /do not rewrite unrelated parts of the file/);
   assert.match(prompt, /do not include readFile line-number prefixes/);
   assert.match(prompt, /Verify changes by rereading the edited region/);
+});
+
+test('browser prompt falls back to desktop tools after Browser MCP failure', () => {
+  const prompt = buildToolSystemPrompt(
+    ['browserMcp', 'ghost', 'windowsOperator'],
+    null,
+    'Use the browser to search for a page and send a message'
+  );
+
+  assert.match(prompt, /If browserMcp is unavailable, returns an error/);
+  assert.match(prompt, /continue through windowsOperator/);
+  assert.match(prompt, /use Ghost to inspect the browser window/);
+  assert.match(prompt, /report a blocker only after these available alternatives fail/);
 });
 
 test('progressive prompt exposes skill categories without sending action schemas', () => {

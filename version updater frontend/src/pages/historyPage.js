@@ -146,7 +146,9 @@ export function updateHistoryView({ history, activeRelease, onPromote, onDelete 
                   : ''
               }
               <button type="button" class="btn btn-secondary btn-sm copy-payload-btn" data-key="${escapeHtml(key)}">Copy JSON</button>
-              <button type="button" class="btn btn-danger btn-sm delete-history-btn" data-key="${escapeHtml(key)}" aria-label="Delete release v${cleanVer}">Delete</button>
+              ${isActive
+                ? `<button type="button" class="btn btn-secondary btn-sm" disabled title="Promote another release before deleting the active release">Active release</button>`
+                : `<button type="button" class="btn btn-danger btn-sm delete-history-btn" data-key="${escapeHtml(key)}" aria-label="Delete release v${cleanVer}">Delete</button>`}
             </div>
           </div>
 
@@ -157,7 +159,7 @@ export function updateHistoryView({ history, activeRelease, onPromote, onDelete 
             </div>
             <div class="history-detail-item">
               <span class="detail-label">Installer Binary</span>
-              <span class="detail-value font-mono">${escapeHtml(r.fileName || 'OpenAnchor Setup.exe')}</span>
+              <span class="detail-value font-mono">${escapeHtml(r.fileName || 'openanchor.setup.exe')}</span>
             </div>
             <div class="history-detail-item">
               <span class="detail-label">Package Size</span>
@@ -255,7 +257,11 @@ export function updateHistoryView({ history, activeRelease, onPromote, onDelete 
       });
 
       if (confirmed) {
-        await onDelete(key);
+        try {
+          await onDelete(key);
+        } catch (error) {
+          showToast(error?.message || 'Unable to delete this release.', 'error');
+        }
       }
     });
   });

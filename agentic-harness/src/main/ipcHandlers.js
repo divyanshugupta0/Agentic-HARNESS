@@ -11,6 +11,9 @@ const {
 const { showAiCursorForGhostAction, showAiCursorAtPoint, hideAiCursor } = require('./aiCursorWindow');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { BaseAgent } = require('../agents/baseAgent');
 const { MemoryStore } = require('../memory/memoryStore');
 const { readFile, writeFile } = require('../tools/fsTool');
@@ -38,7 +41,186 @@ const { tryFastPath } = require('../tools/fastPath');
 
 let activeRun = null;
 
+function unquoteYamlScalar(value) {
+  const text = String(value || '').trim();
+  if (text.length >= 2 && ((text[0] === '"' && text.at(-1) === '"') || (text[0] === "'" && text.at(-1) === "'"))) {
+    return text.slice(1, -1).replace(text[0] === '"' ? /\\\\"/g : /''/g, text[0] === '"' ? '"' : "'");
+  }
+  return text;
+}
+
+function parseElectronUpdateYaml(source) {
+  const root = {};
+  const firstFile = {};
+  let inFiles = false;
+  let foundFile = false;
+  for (const line of String(source || '').split(/\r?\n/)) {
+    if (/^files:\s*$/.test(line)) {
+      inFiles = true;
+      continue;
+    }
+    if (inFiles && /^\S/.test(line)) inFiles = false;
+    if (inFiles) {
+      const urlMatch = line.match(/^\s*-\s+url:\s*(.*?)\s*$/);
+      if (urlMatch) {
+        if (foundFile) break;
+        firstFile.url = unquoteYamlScalar(urlMatch[1]);
+        foundFile = true;
+        continue;
+      }
+      const fileField = line.match(/^\s+(sha512|size):\s*(.*?)\s*$/);
+      if (foundFile && fileField) firstFile[fileField[1]] = unquoteYamlScalar(fileField[2]);
+      continue;
+    }
+    const rootField = line.match(/^(version|path|sha512|size):\s*(.*?)\s*$/);
+    if (rootField) root[rootField[1]] = unquoteYamlScalar(rootField[2]);
+  }
+  return {
+    version: root.version,
+    url: firstFile.url || root.path,
+    sha512: firstFile.sha512 || root.sha512,
+    size: Number(firstFile.size || root.size) || 0
+  };
+}
+
 function registerHandlers() {
+  ipcMain.handle('app:get-version', () => app.getVersion());
+  ipcMain.handle('app:open-external', async (_event, value) => {
+    try {
+      const url = new URL(String(value || ''));
+      if (url.protocol !== 'https:') return { success: false, error: 'Only HTTPS links can be opened.' };
+      await shell.openExternal(url.href);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error?.message || 'Unable to open update link.' };
+    }
+  });
+
+  ipcMain.handle('app:download-update', async (event, release = {}) => {
+    let downloadUrl;
+    try {
+      downloadUrl = new URL(String(release.downloadUrl || ''));
+    } catch {
+      return { success: false, error: 'The update download link is invalid.' };
+    }
+    if (downloadUrl.protocol !== 'https:') {
+      return { success: false, error: 'The update download link must use HTTPS.' };
+    }
+
+    let fileName = String(release.fileName || '').trim().replace(/[^A-Za-z0-9._ -]/g, '_');
+    let expectedSha512 = String(release.sha512 || '');
+    let expectedReleaseSize = Number(release.size) || 0;
+    if (!fileName || fileName === '.' || fileName === '..' || fileName.length > 255) {
+      return { success: false, error: 'The published update metadata is incomplete or invalid.' };
+    }
+
+    const updateDirectory = path.join(app.getPath('userData'), 'updates');
+    let destination;
+    let partial;
+    try {
+      await fs.promises.mkdir(updateDirectory, { recursive: true });
+      let response = await session.defaultSession.fetch(downloadUrl.href);
+      if (response.status === 404 && typeof release.latestYmlUrl === 'string') {
+        let manifestUrl;
+        try { manifestUrl = new URL(release.latestYmlUrl); } catch { manifestUrl = null; }
+        if (manifestUrl?.protocol === 'https:') {
+          const manifestResponse = await session.defaultSession.fetch(manifestUrl.href);
+          if (manifestResponse.ok) {
+            const manifest = parseElectronUpdateYaml(await manifestResponse.text());
+            if (manifest.version && String(manifest.version).replace(/^v/i, '') !== String(release.version || '').replace(/^v/i, '')) {
+              throw new Error('The update manifest version does not match the published release.');
+            }
+            if (manifest.url && manifest.sha512) {
+              downloadUrl = new URL(manifest.url, manifestUrl);
+              if (downloadUrl.protocol !== 'https:') throw new Error('The update manifest contains a non-HTTPS installer link.');
+              expectedSha512 = manifest.sha512;
+              expectedReleaseSize = manifest.size || expectedReleaseSize;
+              try { fileName = decodeURIComponent(path.posix.basename(downloadUrl.pathname)); } catch { fileName = path.posix.basename(downloadUrl.pathname); }
+              fileName = fileName.replace(/[^A-Za-z0-9._ -]/g, '_');
+              response = await session.defaultSession.fetch(downloadUrl.href);
+            }
+          }
+        }
+      }
+      if (!response.ok || !response.body || new URL(response.url).protocol !== 'https:') {
+        if (response.status === 404) {
+          throw new Error('The installer asset was not found (HTTP 404). Check that the installer and latest.yml are uploaded to the release and that the published URLs point to those assets.');
+        }
+        throw new Error(`The update server returned HTTP ${response.status || 'an invalid response'}.`);
+      }
+      const headerLength = Number(response.headers.get('content-length'));
+      const expectedSize = expectedReleaseSize || headerLength || 0;
+      const digestExpected = Buffer.from(expectedSha512, 'base64');
+      if (digestExpected.length !== 64) throw new Error('The update release does not contain a valid SHA-512 checksum.');
+      if (!fileName || fileName === '.' || fileName === '..' || fileName.length > 255) {
+        throw new Error('The installer filename in the release metadata is invalid.');
+      }
+      destination = path.join(updateDirectory, fileName);
+      partial = `${destination}.${crypto.randomUUID()}.part`;
+      const maximumSize = 1024 * 1024 * 1024;
+      if (expectedSize > maximumSize) throw new Error('The update installer exceeds the 1 GB download limit.');
+
+      let received = 0;
+      let lastProgressAt = 0;
+      const meter = new Transform({
+        transform(chunk, _encoding, callback) {
+          received += chunk.length;
+          if (received > maximumSize) {
+            callback(new Error('The update installer exceeded the 1 GB download limit.'));
+            return;
+          }
+          const now = Date.now();
+          if (now - lastProgressAt >= 120 || (expectedSize > 0 && received >= expectedSize)) {
+            lastProgressAt = now;
+            if (!event.sender.isDestroyed()) {
+              event.sender.send('update:download-progress', {
+                received,
+                total: expectedSize,
+                progress: expectedSize > 0 ? Math.min(100, Math.round((received / expectedSize) * 100)) : null
+              });
+            }
+          }
+          callback(null, chunk);
+        }
+      });
+
+      await pipeline(Readable.fromWeb(response.body), meter, fs.createWriteStream(partial, { flags: 'wx' }));
+      if (received === 0) throw new Error('The downloaded installer is empty.');
+      if (expectedReleaseSize > 0 && received !== expectedReleaseSize) {
+        throw new Error('The downloaded installer size does not match the published release.');
+      }
+
+      const digest = crypto.createHash('sha512');
+      for await (const chunk of fs.createReadStream(partial)) digest.update(chunk);
+      const actualDigest = digest.digest();
+      if (actualDigest.length !== digestExpected.length || !crypto.timingSafeEqual(actualDigest, digestExpected)) {
+        throw new Error('The installer checksum did not match the published release. The file was discarded.');
+      }
+
+      await fs.promises.rm(destination, { force: true });
+      await fs.promises.rename(partial, destination);
+      return { success: true, path: destination, fileName, size: received };
+    } catch (error) {
+      if (partial) await fs.promises.rm(partial, { force: true }).catch(() => {});
+      return { success: false, error: error?.message || 'The update download failed.' };
+    }
+  });
+
+  ipcMain.handle('app:open-downloaded-update', async (_event, value) => {
+    const updateDirectory = path.resolve(app.getPath('userData'), 'updates');
+    const filePath = path.resolve(String(value || ''));
+    if (!filePath.startsWith(`${updateDirectory}${path.sep}`)) {
+      return { success: false, error: 'The installer path is invalid.' };
+    }
+    try {
+      await fs.promises.access(filePath, fs.constants.R_OK);
+      const error = await shell.openPath(filePath);
+      return error ? { success: false, error } : { success: true };
+    } catch (error) {
+      return { success: false, error: error?.message || 'The installer could not be opened.' };
+    }
+  });
+
   const modelRouterPath = app.isPackaged
     ? path.join(process.resourcesPath, 'backend', 'modelRouter.js')
     : path.resolve(__dirname, '../../../backend/src/services/modelRouter.js');

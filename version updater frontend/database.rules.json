@@ -11,7 +11,31 @@
       "active": {
         ".read": true,
         ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
-        ".validate": "newData.hasChildren(['version', 'downloadUrl', 'latestYmlUrl', 'fileName', 'sha512', 'publishedAt'])"
+        ".validate": "newData.hasChildren(['version', 'downloadUrl', 'latestYmlUrl', 'fileName', 'sha512', 'publishedAt'])",
+        "version": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$/)"
+        },
+        "downloadUrl": {
+          ".validate": "newData.isString() && newData.val().matches(/^https:\\/\\//)"
+        },
+        "latestYmlUrl": {
+          ".validate": "newData.isString() && newData.val().matches(/^https:\\/\\//)"
+        },
+        "fileName": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 255"
+        },
+        "sha512": {
+          ".validate": "newData.isString() && newData.val().length >= 20 && newData.val().length <= 512"
+        },
+        "publishedAt": {
+          ".validate": "newData.isNumber() && newData.val() > 0"
+        },
+        "mandatory": {
+          ".validate": "newData.isBoolean()"
+        },
+        "releaseNotes": {
+          ".validate": "newData.isString() && newData.val().length <= 20000"
+        }
       },
       "releases": {
         ".read": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",

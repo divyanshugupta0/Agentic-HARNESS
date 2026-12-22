@@ -129,7 +129,7 @@ export function updateOverviewView(release) {
   $('#kpiVersion').textContent = versionStr;
   $('#kpiUpdateType').textContent = isMandatory ? 'Mandatory Patch' : 'Optional Update';
   $('#kpiSize').textContent = sizeFormatted;
-  $('#kpiFileName').textContent = release.fileName || 'OpenAnchor Setup.exe';
+  $('#kpiFileName').textContent = release.fileName || 'openanchor.setup.exe';
 
   $('#showcaseVersion').textContent = versionStr;
   const showcasePill = $('#showcasePill');
@@ -137,7 +137,7 @@ export function updateOverviewView(release) {
   showcasePill.textContent = isMandatory ? 'Mandatory Patch' : 'Optional Update';
 
   $('#showcaseDate').textContent = formatTimestamp(release.publishedAt);
-  $('#showcaseFileName').textContent = release.fileName || 'OpenAnchor Setup.exe';
+  $('#showcaseFileName').textContent = release.fileName || 'openanchor.setup.exe';
   $('#showcaseSize').textContent = release.size
     ? `${Number(release.size).toLocaleString()} bytes (${sizeFormatted})`
     : '--';

@@ -479,7 +479,7 @@ export function buildProgressiveToolSystemPrompt(
   }
 
   lines.push(
-    'Task completion: Treat each explicit user requirement as an execution checklist and keep working until every requirement is completed and verified. A failed or blocked action does not complete its requirement: try a materially different recovery or verification step; if no safe or available recovery remains, report the exact blocker without claiming success.',
+    'Task completion: Treat each explicit user requirement as an execution checklist. Do not stop after a plan, a failed call, or partial progress. Keep working through materially different recovery steps and available tools until the requested outcome is completed and verified. Stop only after success is verified or every suitable recovery path is unavailable; then report the precise blocker and what remains incomplete without claiming success.',
     'Do not repeat the same tool call with the same arguments unless new evidence or a changed state makes it necessary.',
     'Call tools only with:\n```tool_call\n{"tool":"<tool>","action":"<action>","params":[...]}\n``` Do not print provider-style <function=...> syntax as text.'
   );
@@ -525,6 +525,12 @@ export function buildToolSystemPrompt(activeToolIds = DEFAULT_ACTIVE_TOOLS, proj
     );
   }
 
+  if (relevantIds.includes('browserMcp')) {
+    lines.push(
+      'Browser recovery: If browserMcp is unavailable, returns an error, or cannot complete the requested page action, do not repeat the same failing call or stop immediately. If Ghost or windowsOperator is enabled and the task can be completed in the visible browser, inspect the desktop with windowsOperator.seeScreen() and continue through windowsOperator. For background browser interaction, use Ghost to inspect the browser window and continue there. Verify the requested result and report a blocker only after these available alternatives fail or are unsuitable.'
+    );
+  }
+
   if (relevantIds.includes('windowsOperator')) {
     lines.push(
       'For predictable desktop work with several actions, use one tool call: {"tool":"windowsOperator","action":"runHumanWorkflow","params":[{"steps":[...]}]}. Steps execute in order and accept fields such as {"action":"launchApp","app":"notepad","waitAfterMs":700}, {"action":"type","text":"hello"}, and {"action":"pressHotkey","keys":"CTRL+S"}. Use waitBeforeMs or waitAfterMs (0 to 15000 milliseconds) when an app or screen needs time to settle. The result includes a trace for each step and stops at the first failure by default.'
@@ -544,7 +550,7 @@ export function buildToolSystemPrompt(activeToolIds = DEFAULT_ACTIVE_TOOLS, proj
   }
 
   lines.push(
-    'Task completion: Treat each explicit user requirement as an execution checklist and keep working until every requirement is completed and verified. For coding tasks, inspect the relevant code, implement the requested change, run the smallest relevant tests or build, and fix failures. A failed or blocked action does not complete its requirement: try a materially different recovery action or verification step; if no safe or available recovery remains, report the exact blocker without claiming success. Batch independent calls, keep dependent UI actions sequential, and never present a plan or attempted action as completed work.',
+    'Task completion: Treat each explicit user requirement as an execution checklist. Do not stop after a plan, a failed call, or partial progress. Continue through materially different recovery steps and available tools until the requested outcome is completed and verified. For coding tasks, inspect the relevant code, implement it, run the smallest relevant validation, and fix failures. Stop only after success is verified or suitable recovery paths are exhausted; report any remaining blocker without claiming success. Batch independent calls, keep dependent UI actions sequential, and never present a plan or attempted action as completed work.',
     'Do not repeat the same tool call with the same arguments unless new evidence or a changed state makes it necessary.',
     'Questioning: When requirements are ambiguous, need user preference/confirmation, or require missing inputs, use questionTool.askUser(question, type, options) or questionTool.askMultiple([...]) (types: single_choice, multi_choice, confirm, text, password, number) instead of guessing. Ask concise, non-repetitive questions (group related questions into one askMultiple call) and NEVER repeat a question the user already answered — proceed immediately with their answer.'
   );
