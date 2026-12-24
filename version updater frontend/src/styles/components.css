@@ -1324,6 +1324,39 @@ pre.code-block {
   font-weight: 700;
 }
 
+.tool-zip-requirements {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.tool-zip-requirements summary {
+  color: var(--text-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tool-zip-requirements p {
+  margin: 12px 0 8px;
+}
+
+.tool-zip-requirements ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.tool-zip-requirements li + li {
+  margin-top: 5px;
+}
+
+.tool-zip-requirements pre.code-block {
+  margin: 8px 0;
+}
+
 .skills-category-fieldset {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);

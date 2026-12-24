@@ -36,6 +36,30 @@ export function renderSkillsPageMarkup() {
           </div>
         </div>
 
+        <details class="tool-zip-requirements">
+          <summary>ZIP requirements and example</summary>
+          <p>The ZIP must contain a root-level <code>tool-bundle.json</code> and one root-level JavaScript file for every listed tool.</p>
+          <pre class="code-block">{
+  "tools": [{
+    "id": "sample-tool",
+    "name": "Sample tool",
+    "description": "What the tool does",
+    "entry": "sample-tool.js",
+    "parameters": { "type": "object", "properties": {} }
+  }]
+}</pre>
+          <p>Each entry file must export an async CommonJS function:</p>
+          <pre class="code-block">module.exports = async function(args, api) {
+  return api.callTool('fsTool', 'fileExists', args.path);
+};</pre>
+          <ul>
+            <li>Define 1–32 tools. Each tool needs a unique ID, a name (up to 80 characters), a description (up to 500 characters), an included <code>.js</code> entry filename, and an object parameters schema.</li>
+            <li>ZIP limits: 256 KB compressed, 1 MB unpacked, 64 files, and 128 KB per JavaScript entry.</li>
+            <li>Use safe relative paths. Supported compression is stored or deflate; encrypted and ZIP64 archives are not accepted.</li>
+            <li>Code runs in an isolated runtime. <code>api.callTool</code> can call only capabilities selected below.</li>
+          </ul>
+        </details>
+
         <form id="publishSkillForm" class="publisher-form" novalidate style="margin-top: 20px;">
           <div class="form-row">
             <div class="form-group">
