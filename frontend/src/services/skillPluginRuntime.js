@@ -39,6 +39,7 @@ function runIsolated(source, args, nativeToolCall) {
           self.WebAssembly = undefined;
           self.importScripts = () => { throw new Error('External scripts are unavailable'); };
           self.onmessage = async (event) => {
+            if (event.data?.type !== 'start') return;
             const { source, args } = event.data;
             const api = { callTool: (tool, action, ...params) => new Promise((resolve, reject) => {
               const id = Math.random().toString(36).slice(2);

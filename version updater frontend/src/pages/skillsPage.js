@@ -36,9 +36,14 @@ export function renderSkillsPageMarkup() {
           </div>
         </div>
 
-        <details class="tool-zip-requirements">
-          <summary>ZIP requirements and example</summary>
-          <p>The ZIP must contain a root-level <code>tool-bundle.json</code> and one root-level JavaScript file for every listed tool.</p>
+        <details class="tool-zip-requirements" open>
+          <summary>How to write and package executable tools</summary>
+          <p>Make a ZIP with <code>tool-bundle.json</code> at the ZIP root and exactly one root-level <code>.js</code> entry file for each tool. Do not put the files inside a parent folder.</p>
+          <p>Use this file layout:</p>
+          <pre class="code-block">my-skill.zip
+├── tool-bundle.json
+└── sample-tool.js</pre>
+          <p>Manifest IDs must be unique lowercase IDs. The parameter schema is a JSON Schema object and is shown to the model when it calls the tool.</p>
           <pre class="code-block">{
   "tools": [{
     "id": "sample-tool",
@@ -48,16 +53,23 @@ export function renderSkillsPageMarkup() {
     "parameters": { "type": "object", "properties": {} }
   }]
 }</pre>
-          <p>Each entry file must export an async CommonJS function:</p>
+          <p>Each entry file must export an async CommonJS function. The runtime calls it with the arguments object and an API containing <code>callTool</code>:</p>
           <pre class="code-block">module.exports = async function(args, api) {
-  return api.callTool('fsTool', 'fileExists', args.path);
+  const exists = await api.callTool('fsTool', 'fileExists', args.path);
+  return { path: args.path, exists };
 };</pre>
           <ul>
             <li>Define 1–32 tools. Each tool needs a unique ID, a name (up to 80 characters), a description (up to 500 characters), an included <code>.js</code> entry filename, and an object parameters schema.</li>
             <li>ZIP limits: 256 KB compressed, 1 MB unpacked, 64 files, and 128 KB per JavaScript entry.</li>
             <li>Use safe relative paths. Supported compression is stored or deflate; encrypted and ZIP64 archives are not accepted.</li>
-            <li>Code runs in an isolated runtime. <code>api.callTool</code> can call only capabilities selected below.</li>
+            <li>Code runs in an isolated runtime. Call <code>await api.callTool(capabilityId, actionName, arg1, arg2)</code>; each argument after the action becomes one native tool parameter. Select that capability below or calls will be rejected.</li>
+            <li>Use exact capability IDs and action names registered in the app. Check the app tool registry for each capability's supported actions and parameter order.</li>
+            <li>Do not use imports, network APIs, Node.js APIs, or filesystem APIs directly. Return plain JSON-compatible values and throw clear errors for invalid inputs.</li>
+            <li>Declare arguments in <code>parameters</code>, including <code>required</code>, types, enums, and useful limits, and validate them in your entry code.</li>
+            <li>For actions that send messages, upload files, or affect other people, require <code>confirm: true</code> and return a confirmation-needed result until approved.</li>
+            <li>Zip the root-level files, upload the ZIP, select every capability the code calls, and publish a higher semantic version. Users must install that version to receive the updated code.</li>
           </ul>
+          <p>Example: <code>await api.callTool('fsTool', 'fileExists', args.path)</code> calls the native action with one parameter. Pass multiple parameters as separate arguments.</p>
         </details>
 
         <form id="publishSkillForm" class="publisher-form" novalidate style="margin-top: 20px;">
