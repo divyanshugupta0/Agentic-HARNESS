@@ -226,10 +226,18 @@ function setFieldError(id, message) {
 }
 
 let selectedBundle = null;
+let editingSkillId = null;
 
 async function collectSkillPayload() {
   const file = $('#skillBundle')?.files?.[0];
-  if (!file) throw new Error('Select a tool bundle ZIP.');
+  if (!file && !editingSkillId) throw new Error('Select a tool bundle ZIP.');
+  if (!file && editingSkillId) return {
+    id: $('#skillId').value.trim().toLowerCase(), name: $('#skillName').value.trim(),
+    version: canonicalVersion($('#skillVersion').value), category: $('#skillCategory').value,
+    description: $('#skillDescription').value.trim(),
+    permissions: Array.from($$('#skillTools input:checked')).map((input) => input.value),
+    instructions: $('#skillInstructions').value.trim(), keepExistingBundle: true
+  };
   if (file.size > MAX_TOOL_BUNDLE_BYTES) throw new Error('Tool ZIP must be 256 KB or smaller.');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const bundle = parseToolBundle(bytes);
@@ -262,6 +270,7 @@ export function renderSkillsError(error) {
 }
 
 export function updateSkillsView(skills = {}) {
+  window.__publishedSkills = skills || {};
   const list = $('#publishedSkillsList');
   const status = $('#skillsRegistryStatus');
   const badge = $('#skillsCountBadge');
@@ -294,6 +303,8 @@ export function updateSkillsView(skills = {}) {
           <button type="button" class="btn btn-secondary btn-sm copy-skill-manifest-btn" data-skill-id="${escapeHtml(skill.id)}">
             Copy Manifest
           </button>
+          <button type="button" class="btn btn-secondary btn-sm edit-skill-btn" data-skill-id="${escapeHtml(skill.id)}">Edit</button>
+          <button type="button" class="btn btn-danger btn-sm delete-skill-btn" data-skill-id="${escapeHtml(skill.id)}">Delete</button>
         </div>
       </div>
       <div class="skills-manifest-meta">
@@ -330,7 +341,7 @@ export function updateSkillsView(skills = {}) {
   });
 }
 
-export function bindSkillsEvents({ onPublish }) {
+export function bindSkillsEvents({ onPublish, onDelete }) {
   updateSkillPayloadPreview();
   ['skillId', 'skillName', 'skillVersion', 'skillCategory', 'skillDescription', 'skillInstructions'].forEach((id) => {
     const field = $(`#${id}`);
@@ -367,6 +378,41 @@ export function bindSkillsEvents({ onPublish }) {
       if (summary) summary.textContent = '';
     }
     updateSkillPayloadPreview();
+  });
+
+  $('#publishedSkillsList')?.addEventListener('click', async (event) => {
+    const editButton = event.target.closest('.edit-skill-btn');
+    const deleteButton = event.target.closest('.delete-skill-btn');
+    const skillId = editButton?.dataset.skillId || deleteButton?.dataset.skillId;
+    if (!skillId) return;
+    const skill = window.__publishedSkills?.[skillId];
+    if (!skill) return;
+    if (editButton) {
+      editingSkillId = skill.id;
+      $('#skillId').value = skill.id;
+      $('#skillId').readOnly = true;
+      $('#skillName').value = skill.name || '';
+      $('#skillVersion').value = skill.version || '';
+      $('#skillCategory').value = skill.category || '';
+      $('#skillDescription').value = skill.description || '';
+      $('#skillInstructions').value = skill.instructions || '';
+      $$('#skillTools input').forEach((input) => { input.checked = (skill.permissions || []).includes(input.value); });
+      $('#skillBundleSummary').textContent = 'Keeping existing bundle. Upload a ZIP only if replacing tool code.';
+      $('#publishSkillButton').textContent = 'Publish Edited Skill';
+      updateSkillPayloadPreview();
+      $('#skillName').focus();
+      return;
+    }
+    const confirmed = await confirmAction({
+      title: `Delete ${skill.name || skill.id}?`,
+      message: 'This removes the skill from the active catalog. Published version history and bundles are retained.',
+      confirmLabel: 'Delete Skill', isDanger: true
+    });
+    if (!confirmed) return;
+    try {
+      await onDelete(skill.id);
+      showToast(`Skill "${skill.name || skill.id}" removed from the active catalog`, 'success');
+    } catch (error) { showToast(`Skill delete failed: ${error.message}`, 'error'); }
   });
 
   $('#publishSkillForm')?.addEventListener('submit', async (event) => {
@@ -428,8 +474,17 @@ export function bindSkillsEvents({ onPublish }) {
     button.innerHTML = '<span class="status-dot"></span> Publishing…';
     $('#publishSkillStatus').textContent = 'Writing versioned manifest and code bundle…';
     try {
+      if (payload.keepExistingBundle) {
+        const original = window.__publishedSkills?.[payload.id];
+        if (!original) throw new Error('The skill to edit is no longer in the active catalog.');
+        const { keepExistingBundle, ...fields } = payload;
+        payload = { ...fields, keepExistingBundle: true };
+      }
       await onPublish(payload);
       event.target.reset();
+      editingSkillId = null;
+      $('#skillId').readOnly = false;
+      $('#publishSkillButton').textContent = 'Publish Skill';
       selectedBundle = null;
       $('#skillBundleSummary').textContent = '';
       updateSkillPayloadPreview();

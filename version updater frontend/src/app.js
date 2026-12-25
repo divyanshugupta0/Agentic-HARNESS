@@ -418,6 +418,10 @@ export function mountApp(rootElement) {
     onPublish: async (payload) => {
       state.skills = await skillService.publishSkill(payload);
       updateSkillsView(state.skills);
+    },
+    onDelete: async (skillId) => {
+      state.skills = await skillService.deleteSkill(skillId);
+      updateSkillsView(state.skills);
     }
   });
 

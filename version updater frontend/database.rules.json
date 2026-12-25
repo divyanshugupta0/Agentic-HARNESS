@@ -47,6 +47,7 @@
         ".read": true,
         ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
         "$skillId": {
+          ".write": "auth != null && root.child('updaterAdmins').child(auth.uid).val() === true",
           ".validate": "newData.hasChildren(['id', 'name', 'version', 'category', 'description', 'instructions', 'tools', 'permissions', 'toolCategories', 'bundleVersionKey', 'publishedAt', 'publishedBy']) && newData.child('id').val() === $skillId",
           "id": {
             ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]+(-[a-z0-9]+)*$/) && newData.val().length <= 64"

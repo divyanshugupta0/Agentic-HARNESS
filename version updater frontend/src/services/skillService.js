@@ -142,6 +142,14 @@ export const skillService = {
   async publishSkill(payload) {
     const database = getUpdaterDatabase();
     const uid = await requireUpdaterAdmin(database);
+    if (payload?.keepExistingBundle && !payload.bundle) {
+      const current = (await readPublishedSkills(database))[String(payload.id || '').trim()];
+      if (!current?.bundleVersionKey) throw new Error('The existing skill bundle could not be found. Upload a replacement ZIP.');
+      const snapshot = await get(ref(database, `skills/bundles/${current.id}/${current.bundleVersionKey}`));
+      const base64 = snapshot.val();
+      if (typeof base64 !== 'string' || !base64) throw new Error('The existing skill bundle is missing. Upload a replacement ZIP.');
+      payload = { ...payload, bundle: { base64 } };
+    }
     const skill = normalizeSkill(payload);
     const activeSnapshot = await get(ref(database, `skills/active/${skill.id}`));
     const activeSkill = activeSnapshot.val();
@@ -162,6 +170,15 @@ export const skillService = {
       [`skills/versions/${skill.id}/${versionKey}`]: manifest,
       [`skills/bundles/${skill.id}/${versionKey}`]: bundle.base64
     });
+    return readPublishedSkills(database);
+  },
+
+  async deleteSkill(skillId) {
+    const database = getUpdaterDatabase();
+    await requireUpdaterAdmin(database);
+    const id = String(skillId || '').trim();
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error('Invalid skill ID.');
+    await update(ref(database), { [`skills/active/${id}`]: null });
     return readPublishedSkills(database);
   }
 };
