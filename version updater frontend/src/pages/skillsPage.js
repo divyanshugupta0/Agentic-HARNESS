@@ -135,6 +135,10 @@ export function renderSkillsPageMarkup() {
           <fieldset class="skills-category-fieldset">
             <legend class="form-label">Capabilities available to this bundle</legend>
             <p class="form-hint">These admin-defined capabilities are exposed to the bundle at runtime. Do not select capabilities the code does not need.</p>
+            <label class="skills-category-option skills-select-all-option">
+              <input type="checkbox" id="skillToolsSelectAll" />
+              <span><strong>Select all permissions</strong><small class="skills-capability-actions">Selects every supported capability below.</small></span>
+            </label>
             <div class="skills-tool-groups" id="skillTools">
               ${SKILL_TOOL_CATEGORIES.map(({ id, label, tools }) => `
                 <fieldset class="skills-tool-group">
@@ -143,7 +147,7 @@ export function renderSkillsPageMarkup() {
                     ${tools.map((tool) => `
                       <label class="skills-category-option">
                         <input type="checkbox" name="skillTool" value="${tool.id}" data-tool-category="${id}" />
-                        <span>${tool.label}</span>
+                        <span><strong>${tool.label}</strong>${tool.actions ? `<small class="skills-capability-actions">Actions: ${escapeHtml(tool.actions)}</small>` : ''}</span>
                       </label>
                     `).join('')}
                   </div>
@@ -354,6 +358,18 @@ export function bindSkillsEvents({ onPublish, onDelete }) {
     field?.addEventListener('change', updateSkillPayloadPreview);
   });
   $('#skillTools')?.addEventListener('change', () => {
+    $('#err-skillTools').textContent = '';
+    const all = $('#skillToolsSelectAll');
+    const boxes = Array.from($$('#skillTools input'));
+    if (all) {
+      all.checked = boxes.length > 0 && boxes.every((input) => input.checked);
+      all.indeterminate = boxes.some((input) => input.checked) && !all.checked;
+    }
+    updateSkillPayloadPreview();
+  });
+  $('#skillToolsSelectAll')?.addEventListener('change', (event) => {
+    $$('#skillTools input').forEach((input) => { input.checked = event.target.checked; });
+    event.target.indeterminate = false;
     $('#err-skillTools').textContent = '';
     updateSkillPayloadPreview();
   });

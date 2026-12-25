@@ -8,37 +8,37 @@ export const SKILL_TOOL_CATEGORIES = [
     id: 'workspace',
     label: 'Workspace & coding',
     tools: [
-      { id: 'fsTool', label: 'File system' },
-      { id: 'shellTool', label: 'Shell & processes' },
-      { id: 'gitTool', label: 'Git' }
+      { id: 'fsTool', label: 'File system', actions: 'fileExists(path), readFile(path, options?), editFile(path, target, replacement, replaceAll?), multiEditFile(path, edits), writeFile(path, content), appendFile(path, content), deleteFile(path), createDirectory(path), deleteDirectory(path, recursive?), listDirectory(path, options?), getFileStats(path), copyFile(source, destination), searchFiles(path, pattern, recursive?), grepSearch(path, pattern, options?)' },
+      { id: 'shellTool', label: 'Shell & processes', actions: 'runCommand(command, options?), startBackgroundCommand(command, options?), getCommandStatus(taskId), waitForCommand(taskId, options?), sendCommandInput(taskId, input), killBackgroundCommand(taskId), listBackgroundCommands(), listProcesses(), killProcess(pid, force?)' },
+      { id: 'gitTool', label: 'Git', actions: 'gitStatus(path?), gitLog(path?, options?), gitDiff(path?, options?), gitBranch(path?), gitAdd(paths), gitCommit(message, options?)' }
     ]
   },
   {
     id: 'web',
     label: 'Web research & browser',
     tools: [
-      { id: 'searchTool', label: 'Web search' },
-      { id: 'httpTool', label: 'HTTP requests' },
-      { id: 'stagehand', label: 'Stagehand browser' },
-      { id: 'browserMcp', label: 'Browser MCP' },
-      { id: 'chromeDevToolsMcp', label: 'Chrome DevTools MCP' }
+      { id: 'searchTool', label: 'Web search', actions: 'webSearch(query, options?)' },
+      { id: 'httpTool', label: 'HTTP requests', actions: 'httpGet(url, options?), httpPost(url, body, options?), httpPut(url, body, options?), httpDelete(url, options?), fetchWebPage(url), checkHealth(url)' },
+      { id: 'stagehand', label: 'Stagehand browser', actions: 'act(instruction), extract(instruction, schema?), observe(instruction)' },
+      { id: 'browserMcp', label: 'Browser MCP', actions: 'navigate(url), click(selector), type(selector, text), screenshot(), getDom()' },
+      { id: 'chromeDevToolsMcp', label: 'Chrome DevTools MCP', actions: 'inspectNetwork(options?), captureConsoleLogs(options?), inspectPerformance(), emulateDevice(device)' }
     ]
   },
   {
     id: 'desktop',
     label: 'Desktop & UI',
     tools: [
-      { id: 'windowsOperator', label: 'Windows operator' },
-      { id: 'robot', label: 'Robot control' },
-      { id: 'ghost', label: 'Ghost background automation' }
+      { id: 'windowsOperator', label: 'Windows operator', actions: 'seeScreen(options?), seeScreenRegion(x, y, width, height, options?), getActiveWindow(), click(x, y), type(text), pressHotkey(keys), launchApp(name), switchWindow(title), runHumanWorkflow(steps), plus the other desktop actions shown in the app tool registry' },
+      { id: 'robot', label: 'Robot control', actions: 'getScreenSize(), getMousePos(), moveMouse(x, y), mouseClick(button), mouseScroll(direction, amount?, x?, y?), typeString(text), typeStringDelayed(text, cpm?), keyTap(key), captureScreen(), getActiveWindow(), runSequence(steps)' },
+      { id: 'ghost', label: 'Ghost background automation', actions: 'listWindows(titleFilter?), inspectElements(windowQuery, maxDepth?), findElements(windowQuery, query, maxResults?), getElementText(windowQuery, elementQuery), waitForElement(windowQuery, elementQuery, timeoutMs?, pollMs?), clickElement(windowQuery, elementQuery), setText(windowQuery, elementQuery, text), selectElement(windowQuery, elementQuery), pressKeyBackground(windowQuery, key, elementQuery?), sendTextBackground(windowQuery, text), captureWindow(windowQuery, outputPath?), focusWindow(windowQuery), plus other listed Ghost actions' }
     ]
   },
-  { id: 'system', label: 'System information', tools: [{ id: 'systemTool', label: 'System information' }] },
+  { id: 'system', label: 'System information', tools: [{ id: 'systemTool', label: 'System information', actions: 'getSystemInfo(), getCpuInfo(), getMemoryInfo(), getDiskInfo(), getNetworkInfo()' }] },
   {
     id: 'interaction',
     label: 'Conversation & audio',
     tools: [
-      { id: 'liveAudio', label: 'Live audio' }
+      { id: 'liveAudio', label: 'Live audio', actions: 'startLiveMode(options?), sendChunk(audio), interrupt(), speak(text, options?), stopLiveMode(), getStatus()' }
     ]
   }
 ];
