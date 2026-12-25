@@ -13,6 +13,11 @@ const backendEnvPath = path.join(backendDir, '.env');
 const backendFileEnv = fs.existsSync(backendEnvPath)
   ? dotenv.parse(fs.readFileSync(backendEnvPath))
   : {};
+const frontendEnv = ['.env', '.env.local', '.env.development', '.env.development.local']
+  .reduce((result, fileName) => {
+    const envPath = path.join(frontendDir, fileName);
+    return fs.existsSync(envPath) ? { ...result, ...dotenv.parse(fs.readFileSync(envPath)) } : result;
+  }, {});
 const runtimeEnv = { ...backendFileEnv, ...process.env };
 runtimeEnv.AGENTIC_HARNESS_DESKTOP = '1';
 const configuredFrontendUrl = new URL(runtimeEnv.FRONTEND_URL || 'http://localhost:5173');
@@ -88,7 +93,7 @@ async function main() {
   const electronEnv = { ...runtimeEnv };
   delete electronEnv.ELECTRON_RUN_AS_NODE;
   electronEnv.VITE_DEV_SERVER_URL = frontendUrl;
-  electronEnv.AUTH_API_URL = runtimeEnv.AUTH_PUBLIC_URL || `http://localhost:${backendPort}`;
+  electronEnv.AUTH_API_URL = runtimeEnv.AUTH_API_URL || runtimeEnv.VITE_AUTH_API_URL || frontendEnv.VITE_AUTH_API_URL || runtimeEnv.AUTH_PUBLIC_URL || `http://localhost:${backendPort}`;
 
   console.log('Launching Agentic Harness in an Electron window...');
   const electron = spawn(electronBinary, [path.join(__dirname, '../src/main/main.js')], {

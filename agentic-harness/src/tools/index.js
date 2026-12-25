@@ -63,8 +63,8 @@ const TOOL_SCHEMAS = [
   {
     id: 'shellTool',
     name: 'Shell & Process Terminal',
-    description: 'Execute terminal commands, manage background tasks, and inspect or manage processes.',
-    actions: ['runCommand', 'startBackgroundCommand', 'getCommandStatus', 'sendCommandInput', 'killBackgroundCommand', 'listBackgroundCommands', 'listProcesses', 'killProcess']
+    description: 'Execute terminal commands, manage background tasks, wait for long-running operations, and inspect or manage processes.',
+    actions: ['runCommand', 'startBackgroundCommand', 'getCommandStatus', 'waitForCommand', 'sendCommandInput', 'killBackgroundCommand', 'listBackgroundCommands', 'listProcesses', 'killProcess']
   },
   {
     id: 'httpTool',

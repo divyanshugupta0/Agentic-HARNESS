@@ -1,6 +1,6 @@
 {
   "name": "OpenAnchor",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "description": "OpenAnchor Desktop Client & Engine",
   "main": "src/main/main.js",
   "scripts": {
@@ -8,6 +8,7 @@
     "dev": "node scripts/dev.js",
     "build": "node scripts/build.js",
     "package": "electron-builder",
+    "revertBump": "node scripts/revert-bump.js",
     "test:security": "node scripts/test-security.js",
     "test:tools": "node scripts/test-tools.js",
     "test:shell-stream": "node --test scripts/shellToolStreaming.test.js"

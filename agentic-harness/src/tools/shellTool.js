@@ -202,6 +202,35 @@ function getCommandStatus(taskIdOrObj) {
   };
 }
 
+/** Wait for a tracked background command to finish without blocking the UI thread. */
+async function waitForCommand(taskIdOrOptions, options = {}) {
+  const isObject = taskIdOrOptions && typeof taskIdOrOptions === 'object' && !Array.isArray(taskIdOrOptions);
+  const taskId = isObject ? taskIdOrOptions.taskId : taskIdOrOptions;
+  const opts = isObject ? { ...taskIdOrOptions, ...(options || {}) } : (options || {});
+  const requestedTimeout = Number(opts.timeoutMs);
+  const requestedPoll = Number(opts.pollMs);
+  const timeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+    ? Math.min(requestedTimeout, 60 * 60 * 1000)
+    : 15 * 60 * 1000;
+  const pollMs = Number.isFinite(requestedPoll) && requestedPoll > 0
+    ? Math.min(Math.max(requestedPoll, 250), 5000)
+    : 1000;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+
+  while (true) {
+    const status = getCommandStatus(taskId);
+    if (!status.success || status.status !== 'running') {
+      return { ...status, waitedMs: Date.now() - startedAt, waitTimedOut: false };
+    }
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      return { ...status, waitedMs: Date.now() - startedAt, waitTimedOut: true };
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, remainingMs)));
+  }
+}
+
 function sendCommandInput(taskIdOrObj, inputArg) {
   const isObj = taskIdOrObj && typeof taskIdOrObj === 'object';
   const taskId = isObj ? taskIdOrObj.taskId : taskIdOrObj;
@@ -250,6 +279,7 @@ module.exports = {
   killProcess,
   startBackgroundCommand,
   getCommandStatus,
+  waitForCommand,
   sendCommandInput,
   killBackgroundCommand,
   listBackgroundCommands

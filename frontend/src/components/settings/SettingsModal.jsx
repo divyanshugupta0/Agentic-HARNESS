@@ -5,7 +5,8 @@ import {
   Key,
   Sliders,
   Cpu,
-  Shield
+  Shield,
+  Users
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -13,12 +14,14 @@ import { ApiProvidersSettings } from './ApiProvidersSettings';
 import { GeneralSettings } from './GeneralSettings';
 import { ModelsSettings } from './ModelsSettings';
 import { PrivacySettings } from './PrivacySettings';
+import { ExternalWorkerSettings } from './ExternalWorkerSettings';
 import { SETTINGS_CATEGORIES as RAW_CATEGORIES } from '../../constants/navigation';
 
 const ICON_MAP = {
   general: Sliders,
   providers: Key,
   models: Cpu,
+  externalWorker: Users,
   appearance: SunMoon,
   privacy: Shield
 };
@@ -78,6 +81,9 @@ export function SettingsModal({
           {activePage === 'providers' && <ApiProvidersSettings />}
           {activePage === 'models' && (
             <ModelsSettings onNavigateToProviders={() => setActivePage('providers')} />
+          )}
+          {activePage === 'externalWorker' && (
+            <ExternalWorkerSettings onNavigateToProviders={() => setActivePage('providers')} />
           )}
           {activePage === 'appearance' && <AppearanceSettings />}
           {activePage === 'privacy' && <PrivacySettings />}

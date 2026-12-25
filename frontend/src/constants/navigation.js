@@ -24,6 +24,7 @@ export const SETTINGS_CATEGORIES = [
   { id: 'general', label: 'General' },
   { id: 'providers', label: 'API & Providers' },
   { id: 'models', label: 'Models' },
+  { id: 'externalWorker', label: 'External Worker' },
   { id: 'appearance', label: 'Appearance' },
   { id: 'privacy', label: 'Privacy & Security' }
 ];

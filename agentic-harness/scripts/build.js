@@ -13,6 +13,12 @@ const backendEnvPath = path.join(backendDir, '.env');
 const backendEnv = fs.existsSync(backendEnvPath)
   ? dotenv.parse(fs.readFileSync(backendEnvPath))
   : {};
+const frontendDir = path.join(workspaceDir, 'frontend');
+const frontendEnv = ['.env', '.env.local', '.env.production', '.env.production.local']
+  .reduce((result, fileName) => {
+    const envPath = path.join(frontendDir, fileName);
+    return fs.existsSync(envPath) ? { ...result, ...dotenv.parse(fs.readFileSync(envPath)) } : result;
+  }, {});
 const firebaseEnvKeys = [
   'VITE_FIREBASE_API_KEY',
   'VITE_FIREBASE_AUTH_DOMAIN',
@@ -22,6 +28,22 @@ const firebaseEnvKeys = [
   'VITE_FIREBASE_MESSAGING_SENDER_ID',
   'VITE_FIREBASE_DATABASE_URL'
 ];
+
+function resolveAuthApiUrl(env) {
+  const configured = env.AUTH_API_URL || env.VITE_AUTH_API_URL || frontendEnv.VITE_AUTH_API_URL || env.AUTH_PUBLIC_URL || backendEnv.AUTH_PUBLIC_URL;
+  const backendPort = Number(env.PORT || backendEnv.PORT || 3001);
+  const value = String(configured || `http://localhost:${backendPort}`).trim().replace(/\/$/, '');
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('AUTH_API_URL must be an absolute HTTP(S) origin for the desktop build.');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw new Error('AUTH_API_URL must be an HTTP(S) origin without credentials, path, query, or fragment.');
+  }
+  return parsed.origin;
+}
 
 function writeWindowsUpdateManifest() {
   const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
@@ -63,18 +85,26 @@ function writeWindowsUpdateManifest() {
 try {
   // Build the Vite frontend bundle. Local Kokoro is launched from its unpacked
   // Python worker by the desktop app; no cloud TTS executable is bundled.
-  const frontendDir = path.resolve(__dirname, '../../frontend');
   if (fs.existsSync(frontendDir)) {
     console.log('Building Vite React production frontend...');
     const frontendBuildEnv = { ...process.env };
+    if (!frontendBuildEnv.VITE_AUTH_API_URL && frontendEnv.VITE_AUTH_API_URL) {
+      frontendBuildEnv.VITE_AUTH_API_URL = frontendEnv.VITE_AUTH_API_URL;
+    }
     for (const key of firebaseEnvKeys) {
       if (!frontendBuildEnv[key] && backendEnv[key]) frontendBuildEnv[key] = backendEnv[key];
     }
+    frontendBuildEnv.VITE_AUTH_API_URL = resolveAuthApiUrl(frontendBuildEnv);
     execSync('npm run build', {
       stdio: 'inherit',
       cwd: frontendDir,
       env: frontendBuildEnv
     });
+    fs.writeFileSync(
+      path.join(frontendDir, 'dist', 'auth-runtime-config.json'),
+      JSON.stringify({ authApiUrl: frontendBuildEnv.VITE_AUTH_API_URL }),
+      'utf8'
+    );
   }
 
   // 2. Package with electron-builder

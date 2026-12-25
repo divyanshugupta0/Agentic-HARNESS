@@ -8,7 +8,7 @@ import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools.js';
 
 const TOOL_CATALOG = {
   fsTool: 'fsTool: fileExists(path), readFile(path, { startLine?, endLine?, withLineNumbers? }), editFile(path, target, replacement, replaceAll?) — replaces exact unique text; line-ending differences are tolerated; multiEditFile(path, [{target, replacement}]), writeFile(path, content, encoding?), appendFile(path, content), deleteFile(path), createDirectory(path), deleteDirectory(path, recursive?), listDirectory(path, options?), getFileStats(path), copyFile(source, destination), searchFiles(path, pattern, recursive?), grepSearch(path, pattern, { isRegex?, caseSensitive?, maxResults? })',
-  shellTool: 'shellTool: runCommand(command, options?), startBackgroundCommand(command, options?), getCommandStatus(taskId), sendCommandInput(taskId, input), killBackgroundCommand(taskId), listBackgroundCommands(), listProcesses(), killProcess(pid, force?)',
+  shellTool: 'shellTool: runCommand(command, options?), startBackgroundCommand(command, options?), getCommandStatus(taskId), waitForCommand(taskId, { timeoutMs?, pollMs? }), sendCommandInput(taskId, input), killBackgroundCommand(taskId), listBackgroundCommands(), listProcesses(), killProcess(pid, force?)',
   httpTool: 'httpTool: httpGet(url, options?), httpPost(url, body, options?), httpPut(url, body, options?), httpDelete(url, options?), fetchWebPage(url), checkHealth(url)',
   systemTool: 'systemTool: getSystemInfo(), getCpuInfo(), getMemoryInfo(), getDiskInfo(), getNetworkInfo()',
   gitTool: 'gitTool: gitStatus(path?), gitLog(path?, options?), gitDiff(path?, options?), gitBranch(path?), gitAdd(paths), gitCommit(message, options?)',
@@ -23,6 +23,7 @@ const TOOL_CATALOG = {
   liveAudio: 'liveAudio: startLiveMode(options?), sendChunk(audio), interrupt(), speak(text, options?), stopLiveMode(), getStatus()',
   marketplaceSkillTool: 'marketplaceSkillTool: call(skillId, toolId, args) — execute a tool from an installed Marketplace bundle using only its publisher-declared built-in capabilities',
   subAgent: 'subAgent: spawn(name, role, task, tools?), spawnParallel(tasks), getReport(id?), sendMessage(id, instruction), list(), terminate(id), terminateAll()',
+  externalWorker: 'externalWorker: delegate(task, context?) — send a focused subtask to the separately assigned provider/model and return its report; the worker cannot use local tools',
   chatTool: 'chatTool: renameChat(title) — set a concise 3-5 word title for the current chat in the sidebar',
   questionTool: 'questionTool: askUser(question, type?, options?, placeholder?), askMultiple(questions, title?) — types: "single_choice" | "multi_choice" | "confirm" | "text" | "password" | "number"'
 };
@@ -56,7 +57,7 @@ export const TOOL_SKILL_CATEGORIES = [
     id: 'agents',
     name: 'Agent orchestration',
     summary: 'Delegate and coordinate specialist agents.',
-    tools: ['subAgent']
+    tools: ['subAgent', 'externalWorker']
   },
   {
     id: 'interaction',
@@ -112,11 +113,18 @@ const ACTION_TO_TOOL = {
   runCommand: 'shellTool',
   startBackgroundCommand: 'shellTool',
   getCommandStatus: 'shellTool',
+  waitForCommand: 'shellTool',
   sendCommandInput: 'shellTool',
   killBackgroundCommand: 'shellTool',
   listBackgroundCommands: 'shellTool',
   gitStatus: 'gitTool',
   gitDiff: 'gitTool',
+  httpGet: 'httpTool',
+  httpPost: 'httpTool',
+  httpPut: 'httpTool',
+  httpDelete: 'httpTool',
+  fetchWebPage: 'httpTool',
+  checkHealth: 'httpTool',
   webSearch: 'searchTool'
 };
 
@@ -158,11 +166,11 @@ export function selectRelevantTools(userPrompt = '', activeToolIds = DEFAULT_ACT
     addIfEnabled('ghost', 'windowsOperator', 'robot');
   }
   if (/\b(subagent|sub-agent|parallel|delegate|agent)\b/.test(text)) {
-    addIfEnabled('subAgent');
+    addIfEnabled('subAgent', 'externalWorker');
   }
 
   if (selected.size === 0) {
-    addIfEnabled('fsTool', 'shellTool', 'gitTool', 'searchTool', 'httpTool', 'windowsOperator', 'robot', 'ghost', 'projectTool', 'subAgent', 'questionTool', 'chatTool');
+    addIfEnabled('fsTool', 'shellTool', 'gitTool', 'searchTool', 'httpTool', 'windowsOperator', 'robot', 'ghost', 'projectTool', 'subAgent', 'externalWorker', 'questionTool', 'chatTool');
   }
   return selected.size > 0 ? activeToolIds.filter((id) => selected.has(id)) : activeToolIds;
 }
@@ -543,9 +551,21 @@ export function buildToolSystemPrompt(activeToolIds = DEFAULT_ACTIVE_TOOLS, proj
     );
   }
 
+  if (relevantIds.includes('shellTool')) {
+    lines.push(
+      'Long-running commands: For downloads, installs, builds, or other commands likely to exceed 30 seconds, start them with shellTool.startBackgroundCommand(command, {cwd?}) instead of runCommand. Then call shellTool.waitForCommand(taskId, {timeoutMs?, pollMs?}); it waits while the process runs and returns its final status and output. If the wait times out and status is still running, wait again or check getCommandStatus. Do not report completion while the command is still running.'
+    );
+  }
+
   if (relevantIds.includes('subAgent')) {
     lines.push(
       'Sub-Agents: You CAN deploy specialist sub-agents for multi-part, research+execution, or parallel tasks using subAgent.spawn(name, role, task, tools?) or subAgent.spawnParallel([...]). Always review subAgent.getReport(id?) before deciding whether to follow up via subAgent.sendMessage(id, instruction) or clean up via subAgent.terminate(id) / terminateAll().'
+    );
+  }
+
+  if (relevantIds.includes('externalWorker')) {
+    lines.push(
+      'External Worker: A second provider/model is assigned for independent specialist work. Use externalWorker.delegate(task, context?) for a clearly scoped analysis, review, or research subtask, then integrate its report with your own work. It cannot call local tools or verify changes on the user machine; verify any actionable claims yourself.'
     );
   }
 
@@ -842,9 +862,12 @@ export function stripToolCallBlocks(text) {
     .replace(/(?:<\|message_model\|>\s*)?<\|content_invoke_tool_json\|>[\s\S]*?(?:<\|end_message\|>|$)/gi, '')
     .replace(/```tool_call[\s\S]*?```/gi, '')
     .replace(/```tool_call[\s\S]*$/gi, '')
-    .replace(/```[^\r\n]*\r?\n([\s\S]*?)(?:```|$)/g, (block, body) =>
-      parseToolCalls(body).length > 0 ? '' : block
-    )
+    .replace(/```([^\r\n]*)\r?\n([\s\S]*?)(?:```|$)/g, (block, header, body) => {
+      const content = String(body || '').trim();
+      const looksLikeToolJson = /^\{\s*["']?(?:tool|name)["']?\s*:/i.test(content);
+      if (!content || parseToolCalls(body).length > 0 || looksLikeToolJson) return '';
+      return block;
+    })
     .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
     .replace(/<tool_call>[\s\S]*$/gi, '')
     .replace(/\\?\s*<function=[a-zA-Z_][\w.-]*(?:\([\s\S]*?\))?[^>]*>[\s\S]*?<\/function>/gi, '')

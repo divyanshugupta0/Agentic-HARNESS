@@ -109,7 +109,8 @@ function parseBlocks(markdown) {
         i++;
       }
       if (i < lines.length && /^```\s*$/.test(lines[i])) i++;
-      blocks.push({ type: 'code', language, code: codeLines.join('\n') });
+      const code = codeLines.join('\n');
+      if (code.trim()) blocks.push({ type: 'code', language, code });
       continue;
     }
 

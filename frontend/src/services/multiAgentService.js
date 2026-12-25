@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { buildProgressiveToolSystemPrompt, parseToolCalls, processProgressiveToolCall, stripToolCallBlocks } from '../utils/toolLoop.js';
 import { DEFAULT_ACTIVE_TOOLS } from '../constants/tools.js';
 import { skillMarketplaceService } from './skillMarketplaceService.js';
+import { externalWorkerService } from './externalWorkerService.js';
 
 const API_BASE_URL = ((typeof window !== 'undefined' ? window.api?.apiBaseUrl : '') || import.meta?.env?.VITE_AUTH_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 
@@ -467,7 +468,7 @@ export async function executeLiveSubAgent({
   });
 
   try {
-    const enabledToolIds = getEnabledTools(activeTools).filter((t) => t !== 'subAgent');
+    const enabledToolIds = getEnabledTools(activeTools).filter((t) => !['subAgent', 'externalWorker'].includes(t));
     const installedSkills = await skillMarketplaceService.getInstalledSkills();
     const toolPrompt = buildProgressiveToolSystemPrompt(
       enabledToolIds,
@@ -603,7 +604,7 @@ export async function messageLiveSubAgent({
   });
 
   try {
-    const enabledToolIds = getEnabledTools(activeTools).filter((t) => t !== 'subAgent');
+    const enabledToolIds = getEnabledTools(activeTools).filter((t) => !['subAgent', 'externalWorker'].includes(t));
     const installedSkills = await skillMarketplaceService.getInstalledSkills();
     const toolPrompt = buildProgressiveToolSystemPrompt(
       enabledToolIds,
@@ -709,6 +710,33 @@ export async function runMultiAgentWorkflow({
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     });
 
+  const parseVerification = (rawText) => {
+    const text = String(rawText || '').trim();
+    const candidates = [text.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim()];
+    const objectMatch = text.match(/\{[\s\S]*\}/);
+    if (objectMatch) candidates.push(objectMatch[0]);
+    for (const candidate of candidates) {
+      try {
+        const parsed = JSON.parse(candidate);
+        if (typeof parsed?.complete === 'boolean') {
+          const gaps = Array.isArray(parsed.gaps) ? parsed.gaps.map((gap) => String(gap)).filter(Boolean) : [];
+          return {
+            complete: parsed.complete && gaps.length === 0,
+            gaps,
+            evidence: Array.isArray(parsed.evidence) ? parsed.evidence.map((item) => String(item)).filter(Boolean) : [],
+            raw: text
+          };
+        }
+      } catch (_) { }
+    }
+    return {
+      complete: false,
+      gaps: ['Verifier response was not valid structured JSON; completion could not be confirmed.'],
+      evidence: [],
+      raw: text
+    };
+  };
+
   emitNode('memory', {
     status: 'completed',
     output: projectRoot?.path ? `Workspace: ${projectRoot.path}` : 'No workspace folder open'
@@ -753,81 +781,125 @@ export async function runMultiAgentWorkflow({
     })
   ]);
 
-  // 3. Executor (can invoke real tools up to 3 turns)
+  // 3. Execute and verify in bounded rounds. Gaps from verification become
+  // explicit executor input, so the workflow can recover instead of stopping.
   emitNode('executor', { status: 'running', output: 'Executing plan & tools...' });
-  const enabledToolIds = getEnabledTools(activeTools);
+  const enabledToolIds = getEnabledTools(activeTools).filter((toolId) => toolId !== 'externalWorker');
+  if (externalWorkerService.isAssigned(target.provider.id)) enabledToolIds.push('externalWorker');
   const toolPrompt = buildProgressiveToolSystemPrompt(enabledToolIds, projectRoot, goal, installedSkills);
   const discoveredTools = new Set();
-  let execInput = `Goal: ${goal}\n\nResearcher findings:\n${researchOut}\n\nPlanner steps:\n${planOut}\n\nExecute any needed tool_calls or summarize what was performed.`;
+  let execInput = `Goal: ${goal}\n\nResearcher findings:\n${researchOut}\n\nPlanner steps:\n${planOut}\n\nExecute the plan using tools where needed. Record concrete outcomes that can be checked against the goal.`;
   let execOut = '';
+  let verification = { complete: false, gaps: ['Verification has not run.'], evidence: [], raw: '' };
+  let verifyOut = '';
+  const maxRecoveryRounds = 3;
+  const maxExecutorTurnsPerRound = 5;
 
-  for (let turn = 0; turn < 3; turn += 1) {
+  for (let round = 1; round <= maxRecoveryRounds; round += 1) {
     if (signal?.aborted) break;
-    const raw = await callAgentLlm(
+    emitNode('executor', { status: 'running', output: `Execution round ${round}/${maxRecoveryRounds}` });
+    let roundLogs = [];
+    for (let turn = 0; turn < maxExecutorTurnsPerRound; turn += 1) {
+      if (signal?.aborted) break;
+      const raw = await callAgentLlm(
+        target,
+        `${toolPrompt}\nYou are the Executor Agent. Carry out the plan, use tools when needed, and base claims on returned tool results. Do not stop while a required action or verification remains.`,
+        execInput,
+        signal
+      );
+      const calls = parseToolCalls(raw);
+      const discoveredAtTurnStart = new Set(discoveredTools);
+      if (calls.length === 0) {
+        const report = stripToolCallBlocks(raw).trim();
+        if (report) roundLogs.push(report);
+        break;
+      }
+
+      const toolLogs = [];
+      for (const tc of calls) {
+        if (signal?.aborted) break;
+        const toolAccess = processProgressiveToolCall(
+          tc,
+          enabledToolIds,
+          discoveredTools,
+          discoveredAtTurnStart,
+          installedSkills
+        );
+        if (toolAccess.handled) {
+          toolLogs.push(toolAccess.result);
+          continue;
+        }
+        emitNode('executor', { status: 'running', output: `Round ${round}: running ${tc.tool}.${tc.action}...` });
+        const res = tc.tool === 'externalWorker'
+          ? tc.action === 'delegate'
+            ? (() => {
+                const params = Array.isArray(tc.params) ? tc.params : [tc.params];
+                return externalWorkerService.delegate({
+                  task: params[0]?.task || params[0],
+                  context: params[1] ?? params[0]?.context,
+                  primaryProviderId: target.provider.id,
+                  signal
+                });
+              })()
+            : Promise.resolve({ success: false, error: 'Unknown externalWorker action. Use delegate(task, context?).' })
+          : await api.send('tool:execute', { ...tc, options: {} })
+            .catch((e) => ({ success: false, error: e.message }));
+        const toolResult = res?.result ?? res;
+        const commandFailed = Number.isFinite(Number(toolResult?.exitCode)) && Number(toolResult.exitCode) !== 0;
+        const toolFailed = !res?.success || commandFailed || toolResult?.success === false;
+        const summary = toolFailed
+          ? `Error: ${res?.error || (commandFailed ? `Command exited with code ${toolResult.exitCode}.` : toolResult?.error) || 'Tool failed'}${toolResult?.stderr ? `\n${toolResult.stderr}` : ''}`
+          : JSON.stringify(toolResult).slice(0, 1600);
+        toolLogs.push(`${tc.tool}.${tc.action}: ${summary}`);
+      }
+      roundLogs.push(...toolLogs);
+      const hasToolFailure = toolLogs.some((entry) => /\bError:/i.test(entry));
+      execInput = `Goal: ${goal}\nPlan:\n${planOut}\nPrevious execution and tool results:\n${[execOut, ...roundLogs].filter(Boolean).join('\n')}\n\n${hasToolFailure ? 'A tool call failed. Read its exact error and correct the tool name, action, or arguments, or choose a materially different approach. Do not repeat the same failed call unchanged.\n\n' : ''}Continue with the next necessary tool call, or report the concrete result if the work is ready for verification.`;
+    }
+
+    execOut = [execOut, `Execution round ${round}:`, ...roundLogs].filter(Boolean).join('\n');
+    emitNode('executor', { status: 'completed', output: execOut });
+    emitEdge('executor', 'verifier', `round ${round} results`, execOut);
+
+    emitNode('verifier', { status: 'running', output: `Checking requirements after round ${round}...` });
+    verifyOut = await callAgentLlm(
       target,
-      `${toolPrompt}\nYou are the Executor Agent in a multi-agent workflow. Run tools only if needed for the goal, otherwise return execution results concisely.`,
-      execInput,
+      'You are a strict task verifier. Compare the user goal and every planner requirement with the execution record. Count a requirement as complete only when the execution contains concrete supporting evidence; do not infer success from the executor claiming it. Return ONLY JSON: {"complete":true|false,"gaps":["specific unmet requirement or missing evidence"],"evidence":["brief evidence tied to a requirement"]}. Set complete=true only when every requirement is supported and there are no unresolved outcomes. Otherwise set complete=false and list actionable gaps.',
+      `Goal:\n${goal}\n\nPlan:\n${planOut}\n\nExecution record:\n${execOut}`,
       signal
     );
-    const calls = parseToolCalls(raw);
-    const discoveredAtTurnStart = new Set(discoveredTools);
-    if (calls.length === 0) {
-      execOut = stripToolCallBlocks(raw) || execOut || 'Executed without external tool calls.';
-      break;
+    verification = parseVerification(verifyOut);
+    emitNode('verifier', {
+      status: verification.complete ? 'completed' : 'running',
+      output: verification.complete ? `Verified complete. ${verifyOut}` : `Needs more work: ${verification.gaps.join('; ')}`
+    });
+    if (verification.complete || signal?.aborted) break;
+    if (round < maxRecoveryRounds) {
+      const recovery = `Verifier findings after execution round ${round}:\n${verification.gaps.map((gap) => `- ${gap}`).join('\n') || '- Completion is not supported by the available evidence.'}\n\nAddress these gaps with additional actions or verification. Do not repeat completed actions without a reason. If a gap cannot be resolved with available tools, explain the blocker.`;
+      emitEdge('verifier', 'executor', `needs recovery (round ${round})`, recovery, 'running');
+      execInput = `Goal: ${goal}\nPlan:\n${planOut}\nResearch:\n${researchOut}\nPrior execution:\n${execOut}\n\n${recovery}`;
     }
-
-    const toolLogs = [];
-    for (const tc of calls) {
-      const toolAccess = processProgressiveToolCall(
-        tc,
-        enabledToolIds,
-        discoveredTools,
-        discoveredAtTurnStart,
-        installedSkills
-      );
-      if (toolAccess.handled) {
-        toolLogs.push(toolAccess.result);
-        continue;
-      }
-      emitNode('executor', { status: 'running', output: `Running ${tc.tool}.${tc.action}...` });
-      const res = await api
-        .send('tool:execute', {
-          ...tc,
-          options: {}
-        })
-        .catch((e) => ({ success: false, error: e.message }));
-      const summary = res?.success
-        ? JSON.stringify(res.result ?? res).slice(0, 1200)
-        : `Error: ${res?.error || 'Tool failed'}`;
-      toolLogs.push(`${tc.tool}.${tc.action}: ${summary}`);
-    }
-    execOut = toolLogs.join('\n');
-    execInput = `Goal: ${goal}\nTool results:\n${execOut}\n\nProvide final executor report or next tool_call.`;
   }
 
-  emitNode('executor', { status: 'completed', output: execOut });
-  emitEdge('executor', 'verifier', 'tool outputs', execOut);
-
-  // 4. Verifier
-  emitNode('verifier', { status: 'running', output: 'Auditing outputs...' });
-  const verifyOut = await callAgentLlm(
-    target,
-    'You are the Verifier Agent. Audit the Executor output against the Goal and Planner steps. Flag any gaps or confirm completion concisely.',
-    `Goal: ${goal}\nPlan:\n${planOut}\nExecution:\n${execOut}`,
-    signal
-  );
-  emitNode('verifier', { status: 'completed', output: verifyOut });
-  emitEdge('verifier', 'synthesizer', 'verified', verifyOut);
+  if (!verification.complete) {
+    emitNode('verifier', {
+      status: 'failed',
+      output: signal?.aborted ? 'Verification stopped because the workflow was cancelled.' : `Not verified after ${maxRecoveryRounds} execution rounds. ${verification.gaps.join('; ')}`
+    });
+  }
+  emitEdge('verifier', 'synthesizer', verification.complete ? 'verified' : 'unverified result', verifyOut);
 
   // 5. Synthesizer
   emitNode('synthesizer', { status: 'running', output: 'Synthesizing final answer...' });
   const finalOut = await callAgentLlm(
     target,
-    'You are the Synthesizer Agent. Produce a clear, concise final response for the user combining the verified workflow outputs.',
-    `Goal: ${goal}\nResearch:\n${researchOut}\nExecution:\n${execOut}\nVerification:\n${verifyOut}`,
+    verification.complete
+      ? 'You are the Synthesizer Agent. Give a concise final response based on the verified workflow outputs.'
+      : 'You are the Synthesizer Agent. The task is NOT verified complete. Do not claim success. Concisely state what was done and identify the remaining gaps or blockers from the verifier.',
+    `Goal: ${goal}\nResearch:\n${researchOut}\nExecution:\n${execOut}\nVerification complete: ${verification.complete}\nVerifier gaps: ${verification.gaps.join('; ')}\nVerifier output:\n${verifyOut}`,
     signal
   );
-  emitNode('synthesizer', { status: 'completed', output: finalOut });
+  emitNode('synthesizer', { status: verification.complete ? 'completed' : 'failed', output: finalOut });
 
   return {
     coordinator: coordOut,
@@ -835,6 +907,8 @@ export async function runMultiAgentWorkflow({
     planner: planOut,
     executor: execOut,
     verifier: verifyOut,
-    synthesizer: finalOut
+    synthesizer: finalOut,
+    verified: verification.complete,
+    verificationGaps: verification.gaps
   };
 }

@@ -1,0 +1,17 @@
+{
+  "name": "agentic-harness-tool-bundle-maker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "test": "node --test src/bundle.test.js"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "vite": "^5.4.11"
+  }
+}

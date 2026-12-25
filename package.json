@@ -9,6 +9,7 @@
     "desktop:dev": "npm --prefix agentic-harness run dev",
     "build": "npm --prefix agentic-harness run build",
     "bump": "npm --prefix agentic-harness version patch --no-git-tag-version",
+    "revertBump": "npm --prefix agentic-harness run revertBump",
     "frontend:dev": "npm --prefix frontend run dev",
     "frontend:build": "npm --prefix frontend run build",
     "auth:dev": "npm --prefix backend run start",

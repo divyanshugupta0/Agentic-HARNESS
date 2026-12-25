@@ -34,6 +34,7 @@ const {
   personaPlex,
   liveAudio,
   executeTool,
+  TOOL_REGISTRY,
   getAvailableTools,
   getRecentActions
 } = require('../tools');
@@ -81,6 +82,22 @@ function parseElectronUpdateYaml(source) {
     sha512: firstFile.sha512 || root.sha512,
     size: Number(firstFile.size || root.size) || 0
   };
+}
+
+function resolveAuthApiUrl() {
+  const environmentUrl = process.env.AUTH_API_URL || process.env.VITE_AUTH_API_URL;
+  if (environmentUrl) return environmentUrl;
+
+  const configPaths = app.isPackaged
+    ? [path.join(process.resourcesPath, 'frontend', 'dist', 'auth-runtime-config.json')]
+    : [path.resolve(__dirname, '../../../frontend/dist/auth-runtime-config.json')];
+  for (const configPath of configPaths) {
+    try {
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (typeof config.authApiUrl === 'string' && config.authApiUrl.trim()) return config.authApiUrl.trim();
+    } catch (_) { }
+  }
+  return 'http://localhost:3001';
 }
 
 function registerHandlers() {
@@ -186,7 +203,9 @@ function registerHandlers() {
               event.sender.send('update:download-progress', {
                 received,
                 total: expectedSize,
-                progress: expectedSize > 0 ? Math.min(100, Math.round((received / expectedSize) * 100)) : null
+                // Published sizes can be stale. Keep the UI below 100% until the
+                // complete file has passed its checksum below.
+                progress: expectedSize > 0 ? Math.min(99, Math.round((received / expectedSize) * 100)) : null
               });
             }
           }
@@ -196,10 +215,6 @@ function registerHandlers() {
 
       await pipeline(Readable.fromWeb(response.body), meter, fs.createWriteStream(partial, { flags: 'wx' }));
       if (received === 0) throw new Error('The downloaded installer is empty.');
-      if (expectedReleaseSize > 0 && received !== expectedReleaseSize) {
-        throw new Error('The downloaded installer size does not match the published release.');
-      }
-
       const digest = crypto.createHash('sha512');
       for await (const chunk of fs.createReadStream(partial)) digest.update(chunk);
       const actualDigest = digest.digest();
@@ -209,6 +224,9 @@ function registerHandlers() {
 
       await fs.promises.rm(destination, { force: true });
       await fs.promises.rename(partial, destination);
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('update:download-progress', { received, total: received, progress: 100 });
+      }
       return { success: true, path: destination, fileName, size: received };
     } catch (error) {
       if (partial) await fs.promises.rm(partial, { force: true }).catch(() => {});
@@ -245,7 +263,7 @@ function registerHandlers() {
     }
   });
 
-  const authApiUrl = process.env.AUTH_API_URL || process.env.VITE_AUTH_API_URL || 'http://localhost:3001';
+  const authApiUrl = resolveAuthApiUrl();
   const authFetch = session.defaultSession.fetch.bind(session.defaultSession);
   const requireAuthenticatedSession = createAuthenticatedSessionVerifier({
     apiUrl: authApiUrl,
@@ -398,7 +416,6 @@ function registerHandlers() {
   });
 
   ipcMain.handle('agent:stop', async (event) => {
-    await requireAuthenticatedSession();
     if (activeRun) {
       stopActiveRun();
       try {
@@ -410,7 +427,6 @@ function registerHandlers() {
   });
 
   ipcMain.handle('agent:pause', async (event) => {
-    await requireAuthenticatedSession();
     if (activeRun) {
       activeRun.paused = true;
       if (activeRun.timer) clearTimeout(activeRun.timer);
@@ -423,7 +439,6 @@ function registerHandlers() {
   });
 
   ipcMain.handle('agent:resume', async (event) => {
-    await requireAuthenticatedSession();
     if (activeRun && activeRun.paused) {
       activeRun.paused = false;
       activeRun.agent.resume();
@@ -716,8 +731,22 @@ function registerHandlers() {
     return killTerminalSession(id);
   });
 
-  // Universal Tool Execution IPC Handler
-  ipcMain.handle('tool:execute', async (event, { tool, action, params, options }) => {
+  // Universal Tool Execution IPC Handler. Validate every call in the main
+  // process; some tools (such as public web search) do not depend on desktop auth.
+  ipcMain.handle('tool:execute', async (event, request = {}) => {
+    const { tool, action, params, options } = request && typeof request === 'object' ? request : {};
+    if (typeof tool !== 'string' || !tool.trim() || typeof action !== 'string' || !action.trim()) {
+      return { success: false, error: 'A valid tool and action are required.' };
+    }
+    if (typeof TOOL_REGISTRY?.[tool]?.[action] !== 'function') {
+      return { success: false, error: `Unknown tool action: ${tool}.${action}.` };
+    }
+    if (params !== undefined && !Array.isArray(params) && (params === null || typeof params !== 'object')) {
+      return { success: false, error: 'Tool parameters must be an array or object.' };
+    }
+    if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options))) {
+      return { success: false, error: 'Tool options must be an object.' };
+    }
     const agentMeta = {
       agentId: options?.agentId || 'default',
       agentName: options?.agentName || 'AI'
